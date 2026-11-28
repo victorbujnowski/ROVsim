@@ -8,13 +8,15 @@
 #include "ROVTcpCommandComponent.generated.h"
 
 class FSocket;
+class AROVPawn;
 
 /** Uma conexão TCP aberta com um cliente */
 struct FROVTcpClient
 {
 	FSocket* Socket = nullptr;
 	FIPv4Endpoint Endpoint;
-	TArray<uint8> Buffer; // bytes que chegaram mas ainda não formam uma linha completa
+	TArray<uint8> Buffer;        // bytes que chegaram mas ainda não formam uma linha completa
+	bool bDataSubscriber = false; // pediu TELEMETRY SUBSCRIBE (recebe telemetria e sensores UDP no IP dele)
 };
 
 /** Conexão recém-aceita pela thread do listener, esperando o game thread "adotá-la" */
@@ -25,8 +27,13 @@ struct FROVPendingConnection
 };
 
 /**
- * Servidor TCP de comandos discretos (porta 5002): MODE, LIGHTS, CAMERA, RESET, STATUS, PING.
+ * Servidor TCP de comandos com resposta (porta 5002).
  * Protocolo de texto: um comando por linha, terminado em '\n'; uma resposta OK/ERR por linha.
+ *
+ *   PING · STATUS · RESET · MODE SIM|DEMO · LIGHTS ON|OFF · CAMERA EXT|COCKPIT
+ *   CURRENT <nós> <para_graus> · SWELL <altura_m> <período_s> <de_graus>
+ *   AUTO HEADING|DEPTH|ALT ON|OFF|<valor> · AUTO POS ON|OFF|<norte> <leste> · AUTO OFF
+ *   TELEMETRY ON|OFF|SUBSCRIBE|UNSUBSCRIBE
  */
 UCLASS(ClassGroup = (ROV), meta = (BlueprintSpawnableComponent))
 class ROVSIM_API UROVTcpCommandComponent : public UActorComponent
@@ -49,10 +56,21 @@ private:
 	// ATENÇÃO: chamado na thread do listener. Só enfileira a conexão.
 	bool OnConnectionAccepted(FSocket* ClientSocket, const FIPv4Endpoint& ClientEndpoint);
 
+	void AdoptPendingConnections();
 	void ReadClient(FROVTcpClient& Client, bool& bOutDisconnected);
-	FString ExecuteCommand(const FString& Line);
+	void DisconnectClient(int32 Index);
 	void SendLine(FSocket* Socket, const FString& Line);
-	void CloseSocket(FSocket*& Socket);
+
+	/** Interpreta uma linha e devolve a resposta (OK/ERR). Client é quem mandou (para o TELEMETRY SUBSCRIBE). */
+	FString ExecuteCommand(const FString& Line, FROVTcpClient& Client);
+
+	// Um handler por comando. Words[0] é o nome do comando, em maiúsculas.
+	using FWords = TArray<FString>;
+	FString HandleStatus(AROVPawn& ROV) const;
+	FString HandleCurrent(AROVPawn& ROV, const FWords& Words) const;
+	FString HandleSwell(AROVPawn& ROV, const FWords& Words) const;
+	FString HandleAuto(AROVPawn& ROV, const FWords& Words) const;
+	FString HandleTelemetry(AROVPawn& ROV, const FWords& Words, FROVTcpClient& Client) const;
 
 	FSocket* ListenSocket = nullptr;
 	TUniquePtr<FTcpListener> Listener;

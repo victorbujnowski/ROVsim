@@ -1,0 +1,37 @@
+PAINEL WEB DO ROVsim - pacote para usar em outro computador
+============================================================
+
+O que é: a "ponte" entre o simulador ROVsim e o navegador. Mostra a telemetria
+(navegação, velocidades, propulsores, pilotos automáticos, corrente, swell), os
+sensores NMEA e um console de comandos. Não precisa instalar .NET nem a Unreal.
+
+
+COMO USAR
+---------
+1. No PC do SIMULADOR, abra o ROVsim normalmente e descubra o IP dele:
+   abra o "Prompt de Comando", digite  ipconfig  e anote o "Endereço IPv4"
+   (algo como 192.168.0.10).
+
+2. Neste PC, dê dois cliques em  iniciar_painel.cmd  e digite esse IP.
+   O navegador abre sozinho em http://localhost:8080
+
+   A ponte conecta no simulador (comandos, TCP 5002) e pede para receber a
+   telemetria e os sensores ("TELEMETRY SUBSCRIBE"). Os dados aparecem em
+   poucos segundos.
+
+
+SE NÃO APARECER NADA
+--------------------
+- Os dois PCs precisam estar na MESMA rede (mesmo Wi-Fi/roteador).
+- Firewall do Windows: na primeira vez, o Windows pergunta se deixa o
+  programa usar a rede. Clique em PERMITIR (rede privada) nos dois PCs:
+    * no PC do simulador, para o UnrealEditor (portas 5000, 5002, 10010);
+    * neste PC, para o ROVWebPanel (portas 8080, 5001, 10001-10004).
+- No simulador, a tecla T liga/desliga a telemetria. Confira no HUD:
+  "TELEMETRIA ligada 10 Hz + 1 PC remoto".
+
+
+OUTRO JEITO (sem baixar nada neste PC)
+--------------------------------------
+Se a ponte já estiver rodando no PC do simulador, basta abrir no navegador
+deste PC:  http://<IP do simulador>:8080

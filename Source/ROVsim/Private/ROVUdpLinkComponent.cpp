@@ -1,17 +1,14 @@
 #include "ROVUdpLinkComponent.h"
 
+#include "ROVNetUtils.h"
 #include "ROVPawn.h"
 #include "Common/UdpSocketBuilder.h"
-#include "Interfaces/IPv4/IPv4Address.h"
-#include "Interfaces/IPv4/IPv4Endpoint.h"
-#include "Sockets.h"
-#include "SocketSubsystem.h"
 #include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
+#include "Policies/CondensedJsonPrintPolicy.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
-#include "Dom/JsonValue.h"
 #include "Serialization/JsonWriter.h"
-#include "Policies/CondensedJsonPrintPolicy.h"
 
 UROVUdpLinkComponent::UROVUdpLinkComponent()
 {
@@ -39,34 +36,31 @@ void UROVUdpLinkComponent::BeginPlay()
 		.WithReceiveBufferSize(64 * 1024)
 		.Build();
 
-	if (!CommandSocket)
+	if (CommandSocket)
+	{
+		// Thread de recepção: acorda a cada 100 ms para checar se deve parar
+		Receiver = MakeUnique<FUdpSocketReceiver>(CommandSocket, FTimespan::FromMilliseconds(100), TEXT("ROV_UdpReceiver"));
+		Receiver->OnDataReceived().BindUObject(this, &UROVUdpLinkComponent::OnDataReceived);
+		Receiver->Start();
+		UE_LOG(LogROV, Display, TEXT("UDP: escutando comandos na porta %d"), CommandPort);
+	}
+	else
 	{
 		UE_LOG(LogROV, Error, TEXT("UDP: não consegui abrir a porta %d (outro programa usando?)"), CommandPort);
-		return;
 	}
 
-	// Thread de recepção: acorda a cada 100 ms para checar se deve parar
-	Receiver = MakeUnique<FUdpSocketReceiver>(CommandSocket, FTimespan::FromMilliseconds(100), TEXT("ROV_UdpReceiver"));
-	Receiver->OnDataReceived().BindUObject(this, &UROVUdpLinkComponent::OnDataReceived);
-	Receiver->Start();
-
-	// --- Telemetria: socket só de envio (o sistema escolhe a porta de saída) ---
-	TelemetrySocket = FUdpSocketBuilder(TEXT("ROV_Telemetry"))
-		.AsNonBlocking()
-		.Build();
-
-	FIPv4Address Address;
-	if (TelemetrySocket && FIPv4Address::Parse(TelemetryAddress, Address))
+	// Telemetria: socket só de envio (o sistema escolhe a porta de saída)
+	TelemetrySocket = FUdpSocketBuilder(TEXT("ROV_Telemetry")).AsNonBlocking().Build();
+	if (FIPv4Address::Parse(TelemetryAddress, TelemetryTarget))
 	{
-		TelemetryEndpoint = FIPv4Endpoint(Address, TelemetryPort).ToInternetAddr();
-		UE_LOG(LogROV, Display, TEXT("UDP: enviando telemetria para %s:%d a %.0f Hz"), *TelemetryAddress, TelemetryPort, TelemetryRateHz);
+		UE_LOG(LogROV, Display, TEXT("UDP: telemetria para %s:%d a %.0f Hz (%s)"), *TelemetryAddress, TelemetryPort,
+			TelemetryRateHz, bTelemetryEnabled ? TEXT("ligada") : TEXT("desligada"));
 	}
 	else
 	{
 		UE_LOG(LogROV, Error, TEXT("UDP: endereço de telemetria inválido: %s"), *TelemetryAddress);
+		ROVNet::DestroySocket(TelemetrySocket);
 	}
-
-	UE_LOG(LogROV, Display, TEXT("UDP: escutando comandos na porta %d"), CommandPort);
 }
 
 void UROVUdpLinkComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -77,23 +71,17 @@ void UROVUdpLinkComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		Receiver->Stop();
 		Receiver.Reset(); // destrói o receptor e espera a thread terminar
 	}
-
-	if (CommandSocket)
-	{
-		CommandSocket->Close();
-		ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->DestroySocket(CommandSocket);
-		CommandSocket = nullptr;
-	}
-
-	if (TelemetrySocket)
-	{
-		TelemetrySocket->Close();
-		ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->DestroySocket(TelemetrySocket);
-		TelemetrySocket = nullptr;
-	}
-	TelemetryEndpoint.Reset();
+	ROVNet::DestroySocket(CommandSocket);
+	ROVNet::DestroySocket(TelemetrySocket);
 
 	Super::EndPlay(EndPlayReason);
+}
+
+void UROVUdpLinkComponent::SetTelemetryEnabled(bool bEnable)
+{
+	bTelemetryEnabled = bEnable;
+	TelemetryAccumulator = 0.f;
+	UE_LOG(LogROV, Display, TEXT("Telemetria %s"), bEnable ? TEXT("LIGADA") : TEXT("DESLIGADA"));
 }
 
 // THREAD DE REDE: só lê o pacote e coloca na fila
@@ -106,13 +94,9 @@ void UROVUdpLinkComponent::OnDataReceived(const FArrayReaderPtr& Data, const FIP
 	// Texto -> objeto JSON. Pacote quebrado ou de outro tipo é simplesmente ignorado.
 	TSharedPtr<FJsonObject> Json;
 	const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Text);
-	if (!FJsonSerializer::Deserialize(Reader, Json) || !Json.IsValid())
-	{
-		return;
-	}
-
 	FString Type;
-	if (!Json->TryGetStringField(TEXT("type"), Type) || Type != TEXT("cmd"))
+	if (!FJsonSerializer::Deserialize(Reader, Json) || !Json.IsValid()
+		|| !Json->TryGetStringField(TEXT("type"), Type) || Type != TEXT("cmd"))
 	{
 		return;
 	}
@@ -129,15 +113,32 @@ void UROVUdpLinkComponent::OnDataReceived(const FArrayReaderPtr& Data, const FIP
 	Command.Sequence = static_cast<uint32>(Seq);
 	Command.Translation = FVector(Surge, Sway, Heave);
 	Command.Yaw = static_cast<float>(Yaw);
-
 	PendingCommands.Enqueue(Command);
 }
 
-// GAME THREAD: aplica os comandos e cuida do watchdog
+// GAME THREAD
 void UROVUdpLinkComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
+	ApplyPendingCommands(DeltaTime);
+
+	// Telemetria na frequência configurada
+	if (bTelemetryEnabled && TelemetryRateHz > 0.f)
+	{
+		TelemetryAccumulator += DeltaTime;
+		const float Period = 1.f / TelemetryRateHz;
+		if (TelemetryAccumulator >= Period)
+		{
+			// Fmod em vez de zerar: guarda a "sobra" e mantém a média em 10 Hz mesmo com FPS variável
+			TelemetryAccumulator = FMath::Fmod(TelemetryAccumulator, Period);
+			SendTelemetry();
+		}
+	}
+}
+
+void UROVUdpLinkComponent::ApplyPendingCommands(float DeltaTime)
+{
 	AROVPawn* ROV = Cast<AROVPawn>(GetOwner());
 	if (!ROV)
 	{
@@ -155,13 +156,12 @@ void UROVUdpLinkComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 		{
 			continue;
 		}
-
 		LastAppliedSequence = Command.Sequence;
 		ROV->SetPilotCommand(Command.Translation, Command.Yaw);
 		bGotCommand = true;
 	}
 
-	// 2) Watchdog (failsafe)
+	// 2) Watchdog (failsafe): sem comandos por CommandTimeout, zera os propulsores
 	if (bGotCommand)
 	{
 		TimeSinceLastCommand = 0.f;
@@ -170,87 +170,97 @@ void UROVUdpLinkComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 			bRemoteActive = true;
 			UE_LOG(LogROV, Display, TEXT("UDP: controle remoto ATIVO"));
 		}
-	}
-	else
-	{
-		TimeSinceLastCommand += DeltaTime;
-		if (bRemoteActive && TimeSinceLastCommand > CommandTimeout)
-		{
-			bRemoteActive = false;
-			ROV->SetPilotCommand(FVector::ZeroVector, 0.f); // para os propulsores
-			UE_LOG(LogROV, Warning, TEXT("UDP: sem comandos há %.1f s - propulsores zerados (failsafe)"), TimeSinceLastCommand);
-		}
+		return;
 	}
 
-	// 3) Telemetria na frequência configurada
-	if (TelemetryRateHz > 0.f)
+	TimeSinceLastCommand += DeltaTime;
+	if (bRemoteActive && TimeSinceLastCommand > CommandTimeout)
 	{
-		TelemetryAccumulator += DeltaTime;
-		const float Period = 1.f / TelemetryRateHz;
-		if (TelemetryAccumulator >= Period)
-		{
-			// Fmod em vez de zerar: guarda a "sobra" e mantém a média em 10 Hz mesmo com FPS variável
-			TelemetryAccumulator = FMath::Fmod(TelemetryAccumulator, Period);
-			SendTelemetry();
-		}
+		bRemoteActive = false;
+		ROV->SetPilotCommand(FVector::ZeroVector, 0.f);
+		UE_LOG(LogROV, Warning, TEXT("UDP: sem comandos há %.1f s - propulsores zerados (failsafe)"), TimeSinceLastCommand);
 	}
 }
 
 void UROVUdpLinkComponent::SendTelemetry()
 {
 	const AROVPawn* ROV = Cast<AROVPawn>(GetOwner());
-	if (!ROV || !TelemetrySocket || !TelemetryEndpoint.IsValid())
+	if (!ROV || !TelemetrySocket)
 	{
 		return;
 	}
 
+	// Objeto -> texto compacto (sem espaços nem quebras de linha: pacote menor)
+	FString Text;
+	const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
+		TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Text);
+	FJsonSerializer::Serialize(BuildTelemetryJson(), Writer);
+
+	// O mesmo pacote para a máquina local e para cada painel remoto inscrito
+	TArray<FIPv4Address> Targets = { TelemetryTarget };
+	Targets.Append(ROV->GetDataSubscribers());
+	ROVNet::SendToAll(TelemetrySocket, Text, Targets, TelemetryPort);
+}
+
+TSharedRef<FJsonObject> UROVUdpLinkComponent::BuildTelemetryJson()
+{
+	const AROVPawn* ROV = CastChecked<AROVPawn>(GetOwner());
 	const FROVTelemetry& T = ROV->GetTelemetry();
-	const FVector PositionM = ROV->GetActorLocation() / 100.f; // cm -> m
 
-	// Vetor -> array JSON [x, y, z]
-	auto MakeArray = [](const FVector& V)
+	// Vetor -> array JSON [x, y, ...]
+	auto MakeArray = [](std::initializer_list<double> Values)
+	{
+		TArray<TSharedPtr<FJsonValue>> Array;
+		for (const double Value : Values)
 		{
-			TArray<TSharedPtr<FJsonValue>> Array;
-			Array.Add(MakeShared<FJsonValueNumber>(V.X));
-			Array.Add(MakeShared<FJsonValueNumber>(V.Y));
-			Array.Add(MakeShared<FJsonValueNumber>(V.Z));
-			return Array;
-		};
+			Array.Add(MakeShared<FJsonValueNumber>(Value));
+		}
+		return Array;
+	};
 
-	// Monta o objeto JSON campo a campo
+	auto PhaseName = [](EROVAutoPhase Phase) -> FString
+	{
+		switch (Phase)
+		{
+		case EROVAutoPhase::Adjusting: return TEXT("ADJUSTING");
+		case EROVAutoPhase::Braking:   return TEXT("BRAKING");
+		case EROVAutoPhase::Holding:   return TEXT("HOLDING");
+		case EROVAutoPhase::NoBottom:  return TEXT("NO_BOTTOM");
+		default:                       return TEXT("OFF");
+		}
+	};
+
+	const FVector PositionM = ROV->GetActorLocation() / ROVUnits::CmPerM;
 	const TSharedRef<FJsonObject> Json = MakeShared<FJsonObject>();
+
+	// --- Navegação ---
 	Json->SetStringField(TEXT("type"), TEXT("telemetry"));
 	Json->SetNumberField(TEXT("seq"), ++TelemetrySequence);
 	Json->SetNumberField(TEXT("t"), GetWorld()->GetTimeSeconds());
 	Json->SetStringField(TEXT("mode"), ROV->GetControlMode() == EROVControlMode::Simulator ? TEXT("SIM") : TEXT("DEMO"));
 	Json->SetBoolField(TEXT("remote"), bRemoteActive);
-	Json->SetArrayField(TEXT("pos"), MakeArray(PositionM));
+	Json->SetArrayField(TEXT("pos"), MakeArray({ PositionM.X, PositionM.Y, PositionM.Z }));
 	Json->SetNumberField(TEXT("depth"), T.DepthM);
 	Json->SetNumberField(TEXT("altitude"), T.AltitudeM);
 	Json->SetNumberField(TEXT("heading"), T.HeadingDeg);
 	Json->SetNumberField(TEXT("pitch"), T.PitchDeg);
 	Json->SetNumberField(TEXT("roll"), T.RollDeg);
-	Json->SetArrayField(TEXT("vel"), MakeArray(T.LocalVelocityMs));
+	Json->SetArrayField(TEXT("vel"), MakeArray({ T.LocalVelocityMs.X, T.LocalVelocityMs.Y, T.LocalVelocityMs.Z }));
 	Json->SetNumberField(TEXT("yawRate"), T.YawRateDegS);
 
-	// --- Estado do veículo (para o painel web) ---
+	// --- Estado do veículo ---
 	Json->SetBoolField(TEXT("lights"), ROV->AreLightsOn());
 	Json->SetStringField(TEXT("camera"), ROV->GetCameraMode() == EROVCameraMode::External ? TEXT("EXT") : TEXT("COCKPIT"));
 	Json->SetNumberField(TEXT("submerged"), T.SubmergedFraction);
 	Json->SetNumberField(TEXT("mass"), T.MassKg);
-
 	// Propulsores em % do máximo: surge, sway, heave, yaw
-	TArray<TSharedPtr<FJsonValue>> Thrust;
-	Thrust.Add(MakeShared<FJsonValueNumber>(T.ThrustPercent.X));
-	Thrust.Add(MakeShared<FJsonValueNumber>(T.ThrustPercent.Y));
-	Thrust.Add(MakeShared<FJsonValueNumber>(T.ThrustPercent.Z));
-	Thrust.Add(MakeShared<FJsonValueNumber>(T.YawThrustPercent));
-	Json->SetArrayField(TEXT("thrust"), Thrust);
+	Json->SetArrayField(TEXT("thrust"), MakeArray({ T.ThrustPercent.X, T.ThrustPercent.Y, T.ThrustPercent.Z, T.YawThrustPercent }));
 
+	// --- Ambiente ---
 	// Corrente: nós e direção PARA ONDE a água vai (0 = Norte)
 	const FVector Current = ROV->GetCurrentVelocityMs();
 	const TSharedRef<FJsonObject> CurrentJson = MakeShared<FJsonObject>();
-	CurrentJson->SetNumberField(TEXT("knots"), Current.Size() / 0.514444);
+	CurrentJson->SetNumberField(TEXT("knots"), Current.Size() * ROVUnits::KnotsPerMs);
 	CurrentJson->SetNumberField(TEXT("toward"), FRotator::ClampAxis(FMath::RadiansToDegrees(FMath::Atan2(Current.Y, Current.X))));
 	Json->SetObjectField(TEXT("current"), CurrentJson);
 
@@ -263,18 +273,7 @@ void UROVUdpLinkComponent::SendTelemetry()
 	SwellJson->SetNumberField(TEXT("attenuation"), ROV->GetSwellAttenuation(T.DepthM));
 	Json->SetObjectField(TEXT("swell"), SwellJson);
 
-	// Pilotos automáticos: ligado, alvo e fase (ajustando, freando, segurando)
-	auto PhaseName = [](EROVAutoPhase Phase) -> FString
-	{
-		switch (Phase)
-		{
-		case EROVAutoPhase::Adjusting: return TEXT("ADJUSTING");
-		case EROVAutoPhase::Braking:   return TEXT("BRAKING");
-		case EROVAutoPhase::Holding:   return TEXT("HOLDING");
-		case EROVAutoPhase::NoBottom:  return TEXT("NO_BOTTOM");
-		default:                       return TEXT("OFF");
-		}
-	};
+	// --- Pilotos automáticos: ligado, alvo e fase (ajustando, freando, segurando) ---
 	const TSharedRef<FJsonObject> Heading = MakeShared<FJsonObject>();
 	Heading->SetBoolField(TEXT("on"), ROV->IsAutoHeadingOn());
 	Heading->SetNumberField(TEXT("target"), ROV->GetTargetHeading());
@@ -288,31 +287,19 @@ void UROVUdpLinkComponent::SendTelemetry()
 		VerticalMode == EROVVerticalAuto::Altitude ? ROV->GetTargetAltitude() : ROV->GetTargetDepth());
 	Vertical->SetStringField(TEXT("phase"), PhaseName(ROV->GetVerticalPhase()));
 
-	const TSharedRef<FJsonObject> Autos = MakeShared<FJsonObject>();
-	Autos->SetObjectField(TEXT("heading"), Heading);
-	Autos->SetObjectField(TEXT("vertical"), Vertical);
-
 	// Station keeping: alvo [norte, leste] em m (mesmas coordenadas de "pos") e desvio atual
 	const TSharedRef<FJsonObject> Position = MakeShared<FJsonObject>();
 	const FVector2D TargetPosition = ROV->GetTargetPositionM();
-	TArray<TSharedPtr<FJsonValue>> TargetArray;
-	TargetArray.Add(MakeShared<FJsonValueNumber>(TargetPosition.X));
-	TargetArray.Add(MakeShared<FJsonValueNumber>(TargetPosition.Y));
 	Position->SetBoolField(TEXT("on"), ROV->IsPositionHoldOn());
-	Position->SetArrayField(TEXT("target"), TargetArray);
+	Position->SetArrayField(TEXT("target"), MakeArray({ TargetPosition.X, TargetPosition.Y }));
 	Position->SetNumberField(TEXT("offset"), ROV->GetPositionOffsetM().Size());
 	Position->SetStringField(TEXT("phase"), PhaseName(ROV->GetPositionPhase()));
+
+	const TSharedRef<FJsonObject> Autos = MakeShared<FJsonObject>();
+	Autos->SetObjectField(TEXT("heading"), Heading);
+	Autos->SetObjectField(TEXT("vertical"), Vertical);
 	Autos->SetObjectField(TEXT("position"), Position);
 	Json->SetObjectField(TEXT("autos"), Autos);
 
-	// Objeto -> texto compacto (sem espaços nem quebras de linha: pacote menor)
-	FString Text;
-	const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
-		TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Text);
-	FJsonSerializer::Serialize(Json, Writer);
-
-	// Texto -> bytes UTF-8 -> rede
-	const FTCHARToUTF8 Utf8(*Text);
-	int32 BytesSent = 0;
-	TelemetrySocket->SendTo(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length(), BytesSent, *TelemetryEndpoint);
+	return Json;
 }

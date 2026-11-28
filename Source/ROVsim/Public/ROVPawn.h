@@ -2,10 +2,11 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
+#include "Interfaces/IPv4/IPv4Address.h"
+#include "ROVTypes.h"
 #include "ROVPid.h"
 #include "ROVNotch.h"
 #include "ROVPawn.generated.h"
-
 
 // "Forward declarations": dizem ao compilador que essas classes existem,
 // sem precisar incluir os cabeçalhos inteiros aqui (compila mais rápido).
@@ -22,111 +23,18 @@ class UROVSensorEmulatorComponent;
 class UNiagaraComponent;
 struct FInputActionValue;
 
-// Categoria de log própria: filtrar por "LogROV" no Output Log
-ROVSIM_API DECLARE_LOG_CATEGORY_EXTERN(LogROV, Log, All);
-
-/** Como o ROV é controlado */
-UENUM(BlueprintType)
-enum class EROVControlMode : uint8
-{
-	// Física completa: massa, empuxo, arrasto, massa adicional, atraso dos propulsores (ficha MBARI)
-	Simulator UMETA(DisplayName = "Simulador"),
-	// Controle arcade: sem física, velocidade direta, ROV sempre nivelado
-	Demo UMETA(DisplayName = "Demonstracao")
-};
-
-/** Qual câmera está ativa */
-UENUM(BlueprintType)
-enum class EROVCameraMode : uint8
-{
-	External UMETA(DisplayName = "Externa (Spring Arm)"),
-	Cockpit UMETA(DisplayName = "Cockpit (1a pessoa)")
-};
-
-/**
- * Fase de um piloto automático, do ponto de vista do piloto:
- *   AJUSTANDO  o piloto está mexendo no comando: ele manda e o alvo acompanha
- *   FREANDO    o piloto soltou: o auto só freia o movimento
- *   SEGURANDO  o movimento parou: o alvo ficou gravado e o PID o mantém
- */
-UENUM(BlueprintType)
-enum class EROVAutoPhase : uint8
-{
-	Off UMETA(DisplayName = "Desligado"),
-	Adjusting UMETA(DisplayName = "Ajustando"),
-	Braking UMETA(DisplayName = "Freando"),
-	Holding UMETA(DisplayName = "Segurando"),
-	NoBottom UMETA(DisplayName = "Sem fundo") // auto altitude sem fundo no alcance do altímetro
-};
-
-/** Piloto automático vertical: profundidade OU altitude (os dois usam o heave, então são exclusivos) */
-UENUM(BlueprintType)
-enum class EROVVerticalAuto : uint8
-{
-	Off UMETA(DisplayName = "Desligado"),
-	Depth UMETA(DisplayName = "Profundidade"),
-	Altitude UMETA(DisplayName = "Altitude")
-};
-
-/** Telemetria calculada a cada frame (lida pelo HUD e pelo smoke test) */
-USTRUCT(BlueprintType)
-struct FROVTelemetry
-{
-	GENERATED_BODY()
-
-	UPROPERTY(BlueprintReadOnly, Category = "ROV") float DepthM = 0.f;          // m abaixo da superfície
-	UPROPERTY(BlueprintReadOnly, Category = "ROV") float AltitudeM = -1.f;      // m até o fundo (-1 = fora do alcance)
-	UPROPERTY(BlueprintReadOnly, Category = "ROV") float HeadingDeg = 0.f;      // 0..360 (+X = Norte, +Y = Leste)
-	UPROPERTY(BlueprintReadOnly, Category = "ROV") float PitchDeg = 0.f;
-	UPROPERTY(BlueprintReadOnly, Category = "ROV") float RollDeg = 0.f;
-	UPROPERTY(BlueprintReadOnly, Category = "ROV") FVector LocalVelocityMs = FVector::ZeroVector; // X surge, Y sway, Z heave
-	UPROPERTY(BlueprintReadOnly, Category = "ROV") float YawRateDegS = 0.f;
-	UPROPERTY(BlueprintReadOnly, Category = "ROV") float SubmergedFraction = 0.f;
-	UPROPERTY(BlueprintReadOnly, Category = "ROV") FVector ThrustPercent = FVector::ZeroVector;   // -100..100 por eixo
-	UPROPERTY(BlueprintReadOnly, Category = "ROV") float YawThrustPercent = 0.f;
-	UPROPERTY(BlueprintReadOnly, Category = "ROV") float MassKg = 0.f;
-};
-
-/**
- * Estado do ROV que o SERVIDOR manda para os observadores (multiplayer).
- *
- * A física, os autos e os sensores só rodam no servidor. A posição e a rotação já são replicadas pela
- * Unreal ("replicate movement"); aqui vai o resto que o HUD do observador precisa. Num struct só:
- * a Unreal compara com o último enviado e manda pela rede apenas os campos que mudaram.
- */
-USTRUCT()
-struct FROVNetState
-{
-	GENERATED_BODY()
-
-	UPROPERTY() FROVTelemetry Telemetry;
-	UPROPERTY() EROVControlMode ControlMode = EROVControlMode::Simulator;
-
-	// Ambiente
-	UPROPERTY() float CurrentSpeedKnots = 0.f;
-	UPROPERTY() float CurrentTowardDeg = 0.f;
-	UPROPERTY() float SwellHeightM = 0.f;
-	UPROPERTY() float SwellPeriodS = 10.f;
-	UPROPERTY() float SwellFromDeg = 0.f;
-
-	// Pilotos automáticos: ligado, alvo e fase de cada um
-	UPROPERTY() bool bAutoHeading = false;
-	UPROPERTY() float TargetHeadingDeg = 0.f;
-	UPROPERTY() EROVVerticalAuto VerticalAuto = EROVVerticalAuto::Off;
-	UPROPERTY() float TargetDepthM = 0.f;
-	UPROPERTY() float TargetAltitudeM = 0.f;
-	UPROPERTY() bool bPositionHold = false;
-	UPROPERTY() FVector2D TargetPositionM = FVector2D::ZeroVector;
-	UPROPERTY() EROVAutoPhase HeadingPhase = EROVAutoPhase::Off;
-	UPROPERTY() EROVAutoPhase VerticalPhase = EROVAutoPhase::Off;
-	UPROPERTY() EROVAutoPhase PositionPhase = EROVAutoPhase::Off;
-};
-
 /**
  * ROV "Doc Ricketts" (MBARI) - veículo operado remotamente.
  *
  * Corpo físico: caixa (UBoxComponent) no tamanho real. O modelo 3D é só visual.
  * Dois modos de controle (Simulador / Demonstração) e duas câmeras (externa / cockpit).
+ *
+ * A implementação está dividida por assunto:
+ *   ROVPawn.cpp            construção, modos, Tick, câmeras, telemetria
+ *   ROVPawnPhysics.cpp     ambiente (corrente, swell) e os dois modos de movimento
+ *   ROVPawnAutopilots.cpp  auto rumo, auto profundidade/altitude, station keeping
+ *   ROVPawnInput.cpp       teclado e gamepad (Enhanced Input criado em C++)
+ *   ROVPawnNetwork.cpp     multiplayer (replicação) e assinantes remotos de dados
  */
 UCLASS()
 class ROVSIM_API AROVPawn : public APawn
@@ -139,7 +47,10 @@ public:
 	virtual void Tick(float DeltaTime) override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 
-	// --- API pública (usada pelo input, pelo HUD e pelo smoke test) ---
+	// =====================================================================
+	// Modos e estado do veículo
+	// =====================================================================
+
 	UFUNCTION(BlueprintCallable, Category = "ROV")
 	void SetControlMode(EROVControlMode NewMode);
 
@@ -152,6 +63,22 @@ public:
 	/** Comando do piloto, de -1 a 1 por eixo (X surge, Y sway, Z heave) + yaw */
 	UFUNCTION(BlueprintCallable, Category = "ROV")
 	void SetPilotCommand(FVector Translation, float Yaw);
+
+	/** Volta o ROV para onde ele nasceu, parado e com os propulsores zerados */
+	UFUNCTION(BlueprintCallable, Category = "ROV")
+	void ResetToStart();
+
+	EROVControlMode GetControlMode() const { return ControlMode; }
+	EROVCameraMode GetCameraMode() const { return CameraMode; }
+	bool AreLightsOn() const { return bLightsOn; }
+	const FROVTelemetry& GetTelemetry() const { return Telemetry; }
+
+	UROVUdpLinkComponent* GetUdpLink() const { return UdpLink; }
+	UROVSensorEmulatorComponent* GetSensors() const { return Sensors; }
+
+	// =====================================================================
+	// Ambiente: corrente e swell (ROVPawnPhysics.cpp)
+	// =====================================================================
 
 	/** Define a corrente: velocidade em nós e direção para onde a água vai (0 = Norte, 90 = Leste) */
 	UFUNCTION(BlueprintCallable, Category = "ROV")
@@ -193,6 +120,10 @@ public:
 	/** Velocidade total da água num ponto: corrente + swell, em m/s */
 	FVector GetWaterVelocityMs(const FVector& LocationCm) const;
 
+	// =====================================================================
+	// Pilotos automáticos (ROVPawnAutopilots.cpp)
+	// =====================================================================
+
 	/** Liga/desliga o auto heading. Ao ligar, segura o rumo atual. */
 	UFUNCTION(BlueprintCallable, Category = "ROV|Autos")
 	void SetAutoHeading(bool bEnable);
@@ -200,9 +131,6 @@ public:
 	/** Liga o auto heading com um rumo alvo (graus, 0 = Norte, 90 = Leste) */
 	UFUNCTION(BlueprintCallable, Category = "ROV|Autos")
 	void SetTargetHeading(float HeadingDeg);
-
-	bool IsAutoHeadingOn() const { return bAutoHeading; }
-	float GetTargetHeading() const { return TargetHeadingDeg; }
 
 	/** Auto depth: segura a profundidade atual (desliga o auto altitude) */
 	UFUNCTION(BlueprintCallable, Category = "ROV|Autos")
@@ -220,14 +148,6 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "ROV|Autos")
 	void SetTargetAltitude(float AltitudeM);
 
-	EROVVerticalAuto GetVerticalAuto() const { return VerticalAuto; }
-	float GetTargetDepth() const { return TargetDepthM; }
-	float GetTargetAltitude() const { return TargetAltitudeM; }
-
-	/** Em que fase cada piloto automático está agora (mostrado no HUD) */
-	EROVAutoPhase GetHeadingPhase() const;
-	EROVAutoPhase GetVerticalPhase() const;
-
 	/**
 	 * Station keeping (manter posição): segura o ROV parado num ponto do plano (norte, leste),
 	 * usando surge e sway. Ao ligar, primeiro freia e grava o ponto onde parou.
@@ -239,24 +159,37 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "ROV|Autos")
 	void SetTargetPosition(float NorthM, float EastM);
 
+	bool IsAutoHeadingOn() const { return bAutoHeading; }
+	float GetTargetHeading() const { return TargetHeadingDeg; }
+	EROVVerticalAuto GetVerticalAuto() const { return VerticalAuto; }
+	float GetTargetDepth() const { return TargetDepthM; }
+	float GetTargetAltitude() const { return TargetAltitudeM; }
 	bool IsPositionHoldOn() const { return bPositionHold; }
 	FVector2D GetTargetPositionM() const { return TargetPositionM; }
-	EROVAutoPhase GetPositionPhase() const;
 
 	/** Onde o ROV está em relação ao alvo (posição real - alvo), em metros: X = Norte, Y = Leste */
 	FVector2D GetPositionOffsetM() const;
 
-	/** Volta o ROV para onde ele nasceu, parado e com os propulsores zerados */
-	UFUNCTION(BlueprintCallable, Category = "ROV")
-	void ResetToStart();
+	/** Em que fase cada piloto automático está agora (mostrado no HUD) */
+	EROVAutoPhase GetHeadingPhase() const;
+	EROVAutoPhase GetVerticalPhase() const;
+	EROVAutoPhase GetPositionPhase() const;
 
-	EROVControlMode GetControlMode() const { return ControlMode; }
-	EROVCameraMode GetCameraMode() const { return CameraMode; }
-	bool AreLightsOn() const { return bLightsOn; }
-	const FROVTelemetry& GetTelemetry() const { return Telemetry; }
+	// =====================================================================
+	// Rede (ROVPawnNetwork.cpp)
+	// =====================================================================
 
 	/** true nesta máquina se ela só OBSERVA o ROV (cliente multiplayer): quem simula é o servidor */
 	bool IsObserverCopy() const { return GetLocalRole() == ROLE_SimulatedProxy; }
+
+	/**
+	 * Assinantes remotos de dados: computadores (ex.: o painel web rodando em outro PC) que pediram
+	 * telemetria e sensores UDP pelo comando TCP "TELEMETRY SUBSCRIBE". Além do destino local
+	 * (127.0.0.1), a telemetria e os sensores UDP também vão para cada IP desta lista.
+	 */
+	void AddDataSubscriber(const FIPv4Address& Address);
+	void RemoveDataSubscriber(const FIPv4Address& Address);
+	const TArray<FIPv4Address>& GetDataSubscribers() const { return DataSubscribers; }
 
 	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
@@ -308,7 +241,7 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "ROV|Componentes")
 	TObjectPtr<UROVUdpLinkComponent> UdpLink;
 
-	/** Comandos discretos por TCP (porta 5002): modo, luzes, câmera, reset */
+	/** Comandos com resposta por TCP (porta 5002) */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "ROV|Componentes")
 	TObjectPtr<UROVTcpCommandComponent> TcpCommands;
 
@@ -469,31 +402,42 @@ protected:
 	float GamepadLookSpeed = 90.f;     // °/s
 
 private:
-	// --- Simulação ---
-	void TickSimulator(float DeltaTime);
-	void TickDemo(float DeltaTime);
+	// --- ROVPawn.cpp ---
 	void UpdateCameras(float DeltaTime);
 	void UpdateTelemetry();
+
+	// --- ROVPawnPhysics.cpp ---
+	void TickSimulator(float DeltaTime);
+	void TickDemo(float DeltaTime);
+	float GetSubmergedFraction() const;
+	/** Fase θ da onda num ponto e a direção de propagação (para onde as ondas vão) */
+	float GetSwellPhase(const FVector& LocationCm, FVector2D& OutDirection) const;
+
+	// --- ROVPawnAutopilots.cpp ---
 	void UpdateAutopilots(float DeltaTime);
 	void UpdateAutoHeading(float DeltaTime);
 	void UpdateAutoVertical(float DeltaTime);
 	void UpdateAutoPosition(float DeltaTime);
-	float GetSubmergedFraction() const;
+	/** Frequência que o filtro de ondas apaga (rad/s): a do swell, ou 0 (sem filtro) sem swell */
+	double GetWaveFilterOmega() const;
+	/** Zera a memória de todos os filtros de onda (depois de um teletransporte, por exemplo) */
+	void ResetWaveFilters();
+
+	// --- ROVPawnInput.cpp ---
+	void BuildInputMappings();
 	void ApplyCameraLimits();
 	bool IsLocalPilotingBlocked() const;
-
-	// --- Input (criado em C++, sem depender de assets) ---
-	void BuildInputMappings();
 	void OnSurge(const FInputActionValue& Value);
 	void OnSway(const FInputActionValue& Value);
 	void OnHeave(const FInputActionValue& Value);
 	void OnYaw(const FInputActionValue& Value);
 	void OnLook(const FInputActionValue& Value);
+	void OnLookPad(const FInputActionValue& Value);
 	void OnZoom(const FInputActionValue& Value);
 	void OnToggleCamera();
 	void OnToggleMode();
 	void OnToggleLights();
-	void OnLookPad(const FInputActionValue& Value);
+	void OnToggleTelemetry();
 	void OnResetHeld();
 	void OnToggleAutoHeading();
 	void OnToggleAutoDepth();
@@ -506,20 +450,30 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> HeaveAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> YawAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> LookAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> LookPadAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> ZoomAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> ToggleCameraAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> ToggleModeAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> ToggleLightsAction;
-	UPROPERTY(Transient) TObjectPtr<UInputAction> LookPadAction;
+	UPROPERTY(Transient) TObjectPtr<UInputAction> ToggleTelemetryAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> ResetAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> AutoHeadingAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> AutoDepthAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> AutoAltitudeAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> AutoPositionAction;
 
-	// --- Estado ---
+	// --- ROVPawnNetwork.cpp ---
+	void FillNetState();
+	void SmoothObserverCopy(float DeltaTime);
+
+	// =====================================================================
+	// Estado
+	// =====================================================================
+
 	FVector PilotTranslation = FVector::ZeroVector; // comando do piloto, -1..1
 	float PilotYaw = 0.f;
+	FVector TranslationCommand = FVector::ZeroVector; // surge, sway e heave que vão para os propulsores (piloto ou autos)
+	float YawCommand = 0.f;                           // yaw que vai para os propulsores (piloto ou auto rumo)
 	FVector FilteredThrust = FVector::ZeroVector;   // comando depois do atraso dos propulsores
 	float FilteredYaw = 0.f;
 	FVector DemoVelocityMs = FVector::ZeroVector;   // velocidade no modo demonstração (mundo)
@@ -527,30 +481,27 @@ private:
 	float LastCameraYaw = 0.f;
 	FRotator CockpitPanTilt = FRotator::ZeroRotator;
 	FROVTelemetry Telemetry;
+	FTransform StartTransform; // onde o ROV nasceu (usado pelo RESET)
+	float SwellStartTime = 0.f; // quando o swell foi ligado (para a rampa de entrada)
 
-	// --- Pilotos automáticos ---
-	// Rumo: PID. Kp = 0,08 por grau, Ki = 0,01 por grau·s, Kd = 0,10 por grau/s.
+	// --- Auto rumo: PID. Kp = 0,08 por grau, Ki = 0,01 por grau·s, Kd = 0,10 por grau/s.
 	// O I entrou para o station keeping: com o ROV PARADO contra uma corrente de lado, o efeito
 	// cata-vento puxa a proa o tempo todo (~14% do yaw com 1 nó). Só com P, sobrava ~2° de erro fixo.
 	// (Derivando junto com a corrente não aparece: sem água passando pelo casco, não há cata-vento.)
 	FROVPid HeadingPid = FROVPid(0.08f, 0.01f, 0.10f);
 	bool bAutoHeading = false;
+	bool bHeadingSettling = false; // "segura onde parar": freia antes de gravar o alvo
 	float TargetHeadingDeg = 0.f;
-	float YawCommand = 0.f; // o yaw que vai para os propulsores: do piloto ou do auto heading
 
-	// Vertical: PID com I (a flutuação positiva é uma força constante). Ganhos ajustados simulando o heave;
-	// o limite do I (0,1) é configurado no construtor. Com swell, UpdateAutoVertical troca para ganhos mais lentos.
+	// --- Auto profundidade/altitude: PID com I (a flutuação positiva é uma força constante).
+	// O limite do I (0,1) é configurado no construtor. Com swell, UpdateAutoVertical troca para ganhos mais lentos.
 	FROVPid DepthPid = FROVPid(0.8f, 0.08f, 1.5f);
 	EROVVerticalAuto VerticalAuto = EROVVerticalAuto::Off;
+	bool bVerticalSettling = false;
 	float TargetDepthM = 0.f;
 	float TargetAltitudeM = 0.f;
-	FVector TranslationCommand = FVector::ZeroVector; // surge, sway e heave que vão para os propulsores
 
-	// "Segura onde parar": depois que o piloto solta (ou ao ligar o auto), freia antes de gravar o alvo
-	bool bHeadingSettling = false;
-	bool bVerticalSettling = false;
-
-	// Station keeping: um PID por eixo do MUNDO (Norte, Leste). No mundo, e não no casco, porque a
+	// --- Station keeping: um PID por eixo do MUNDO (Norte, Leste). No mundo, e não no casco, porque a
 	// corrente é fixa no mundo: o I que aprendeu a força dela continua valendo quando o ROV gira.
 	// Saída em frações de MaxThrust.Y (sway, o eixo mais fraco); ganhos e limites no construtor.
 	FROVPid NorthPid = FROVPid(0.18f, 0.03f, 1.0f);
@@ -559,29 +510,24 @@ private:
 	bool bPositionSettling = false;
 	float PositionSettlingTime = 0.f; // s freando (limite: com corrente, só o D nunca zera a velocidade)
 	FVector2D TargetPositionM = FVector2D::ZeroVector;
-
-	// Filtro de ondas: notch na frequência do swell, na posição e na velocidade (Norte e Leste)
-	FROVNotchFilter WaveFilterPosN, WaveFilterPosE, WaveFilterVelN, WaveFilterVelE;
 	FVector2D FilteredPositionM = FVector2D::ZeroVector;
 	FVector2D FilteredVelocityMs = FVector2D::ZeroVector;
 
-	// Filtro de ondas também no vertical (auto depth/altitude): sem ele, o heave corre atrás de cada onda
-	FROVNotchFilter WaveFilterDepth, WaveFilterAltitude, WaveFilterVerticalSpeed;
+	// --- Filtros de ondas (notch na frequência do swell): sem eles, os autos correriam atrás de cada onda
+	FROVNotchFilter WaveFilterPosN, WaveFilterPosE, WaveFilterVelN, WaveFilterVelE;   // station keeping
+	FROVNotchFilter WaveFilterDepth, WaveFilterAltitude, WaveFilterVerticalSpeed;     // auto vertical
 
-	float SwellStartTime = 0.f; // quando o swell foi ligado (para a rampa de entrada)
-
-	FTransform StartTransform; // onde o ROV nasceu (usado pelo RESET)
-
+	// --- Rede
 	// Multiplayer: preenchido pelo servidor a cada frame; nos observadores, OnRep_NetState copia para os membros acima
 	UPROPERTY(ReplicatedUsing = OnRep_NetState)
 	FROVNetState NetState;
-	void FillNetState();
 
-	// Suavização da cópia do observador quando o ROV está sem física (modo demo)
-	void SmoothObserverCopy(float DeltaTime);
-	FVector NetTargetLocation = FVector::ZeroVector;   // cm, última posição recebida
+	// Cópia do observador no modo demo: último estado recebido, para prever o movimento entre pacotes
+	FVector NetTargetLocation = FVector::ZeroVector;   // cm
 	FRotator NetTargetRotation = FRotator::ZeroRotator;
-	FVector NetTargetVelocity = FVector::ZeroVector;   // cm/s, para prever onde o ROV está agora
+	FVector NetTargetVelocity = FVector::ZeroVector;   // cm/s
 	double NetTargetTime = 0.0;                        // quando o pacote chegou
 	bool bHasNetTarget = false;
+
+	TArray<FIPv4Address> DataSubscribers; // ver AddDataSubscriber
 };

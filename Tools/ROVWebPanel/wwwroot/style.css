@@ -25,6 +25,7 @@ header {
 .link::before { content: "●"; margin-right: 5px; color: var(--bad); }
 .link.on { color: var(--text); }
 .link.on::before { color: var(--good); }
+.sim-host { padding: 3px 9px; color: var(--muted); font-size: 12px; }
 .badges { display: flex; gap: 6px; }
 .badge { padding: 3px 10px; border-radius: 4px; background: #13303c; font-weight: 600; font-size: 12px; }
 .badge.demo { background: #4a3510; color: var(--warn); }

@@ -4,14 +4,13 @@
 #include "GameFramework/GameModeBase.h"
 #include "ROVGameMode.generated.h"
 
-class AROVPawn;
+class FROVSmokeTest;
 
 /**
- * GameMode do simulador: define o HUD de telemetria.
+ * GameMode do simulador: cria o ROV no PlayerStart, define o HUD e o PlayerController.
  *
- * Também contém um smoke test automatizado. Rodando o jogo com o parâmetro
- * "-ROVSmokeTest", ele pilota o ROV sozinho pelos dois modos e pelas duas câmeras,
- * registra a telemetria no log (LogROV), tira screenshots e fecha o jogo.
+ * Multiplayer: o primeiro jogador (o host) é o PILOTO e recebe o ROV; quem entra depois é OBSERVADOR.
+ * Com "-ROVSmokeTest" na linha de comando, roda o smoke test automático (ver ROVSmokeTest.h).
  */
 UCLASS()
 class ROVSIM_API AROVGameMode : public AGameModeBase
@@ -28,34 +27,7 @@ public:
 	virtual void HandleStartingNewPlayer_Implementation(APlayerController* NewPlayer) override;
 
 private:
-	AROVPawn* FindROV() const;
-	void LogTelemetry(const TCHAR* Label) const;
-	void TakeScreenshot(const FString& Name) const;
-
-	/** Resultado da análise de uma oscilação vertical medida no smoke test */
-	struct FOscillation
-	{
-		float PeriodS = 0.f;     // média do tempo entre cruzamentos do zero (subindo)
-		float AmplitudeM = 0.f;  // amplitude da senoide ajustada (sem a deriva)
-		float MeanDepthM = 0.f;
-		int32 Crossings = 0;
-		float DriftMs = 0.f;     // inclinação da reta ajustada (m/s, + = afundando): deriva lenta durante a medição
-	};
-	static FOscillation AnalyzeOscillation(const TArray<FVector2D>& Samples, double OmegaRadS);
-
-	// Amostras (tempo, profundidade) gravadas a cada frame enquanto bSwellSampling está ligado
-	bool bSwellSampling = false;
-	TArray<FVector2D> SwellSamples;
-	FOscillation SwellDeep;
-
-	// Station keeping: desvio do alvo (m, Norte/Leste) e empuxo de surge/sway (%) a cada frame
-	bool bHoldSampling = false;
-	TArray<FVector2D> HoldOffsets;
-	TArray<FVector2D> HoldThrust;
-	TArray<FVector2D> HoldVertical; // (empuxo vertical em %, erro de rumo em graus)
-
-	bool bSmokeTest = false;
-	int32 SmokeStep = 0;
-	float SmokeStartTime = 0.f;
-	float NextLogTime = 0.f;
+	// Só existe com -ROVSmokeTest. TSharedPtr (e não TUniquePtr) porque aqui a classe é só declarada:
+	// o TSharedPtr guarda "como apagar" no momento em que é criado, no .cpp, onde a classe é conhecida.
+	TSharedPtr<FROVSmokeTest> SmokeTest;
 };

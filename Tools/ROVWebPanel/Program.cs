@@ -4,13 +4,20 @@
 //   Simulador -> ponte:   UDP 5001        telemetria JSON (10 Hz)
 //                         UDP 10001-10004 sensores NMEA (girobússola, atitude, profundímetro, altímetro)
 //                         TCP 10010       sensor NMEA do DVL
-//   Ponte -> simulador:   TCP 5002        comandos com resposta (MODE, AUTO, CURRENT...)
-//                         UDP 5000        pilotagem (surge, sway, heave, yaw)
+//   Ponte -> simulador:   TCP 5002        comandos com resposta (MODE, AUTO, CURRENT, TELEMETRY...)
 //   Navegador <-> ponte:  HTTP            a página (wwwroot)
-//                         WebSocket /ws   estado a 10 Hz para o navegador; comandos e pilotagem de volta
+//                         WebSocket /ws   estado a 10 Hz para o navegador; comandos de volta
 //
 // A ponte fala com o simulador SÓ pelas interfaces de rede dele, como um console de superfície real.
 // Rodar:  dotnet run --project Tools/ROVWebPanel   (opcional: --sim 192.168.0.10 --port 8080)
+//
+// OUTRO COMPUTADOR. Dois jeitos:
+//   1) A ponte roda no PC do simulador e o outro PC só abre o navegador em http://<IP do simulador>:8080
+//      (a ponte escuta em todas as placas de rede).
+//   2) A ponte roda no OUTRO PC com --sim <IP do simulador>. Ao conectar no TCP 5002, ela manda
+//      "TELEMETRY SUBSCRIBE" e o simulador passa a enviar telemetria e sensores UDP também para este PC.
+//      É o que o pacote da página de Releases do GitHub faz (ROVWebPanel.exe + iniciar_painel.cmd).
+
 // =============================================================================
 
 using System.Collections.Concurrent;
@@ -26,8 +33,12 @@ using System.Text.Json.Nodes;
 var simHost = ArgValue(args, "--sim") ?? "127.0.0.1";
 var httpPort = int.TryParse(ArgValue(args, "--port"), out var p) ? p : 8080;
 
-var builder = WebApplication.CreateBuilder(args);
-builder.WebHost.UseUrls($"http://localhost:{httpPort}");
+// Onde estão as páginas (wwwroot): ao lado do .exe no pacote publicado; na pasta do projeto com "dotnet run"
+var exeFolder = AppContext.BaseDirectory;
+var contentRoot = Directory.Exists(Path.Combine(exeFolder, "wwwroot")) ? exeFolder : Directory.GetCurrentDirectory();
+var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, ContentRootPath = contentRoot });
+// 0.0.0.0 = todas as placas de rede: outro PC da rede local também abre o painel
+builder.WebHost.UseUrls($"http://0.0.0.0:{httpPort}");
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
 var app = builder.Build();
 
@@ -35,7 +46,6 @@ var hub = new PanelHub();
 var telemetry = new TelemetryLink(5001);
 var sensors = new SensorLinks(simHost, new[] { 10001, 10002, 10003, 10004 }, 10010);
 var commands = new CommandLink(simHost, 5002, hub);
-var pilot = new PilotLink(simHost, 5000);
 
 var stop = app.Lifetime.ApplicationStopping;
 _ = telemetry.RunAsync(stop);
@@ -52,6 +62,7 @@ _ = Task.Run(async () =>
             var state = new JsonObject
             {
                 ["type"] = "state",
+                ["sim"] = simHost,
                 ["telemetry"] = telemetry.Latest?.DeepClone(),
                 ["telemetryAge"] = telemetry.AgeSeconds,
                 ["links"] = new JsonObject
@@ -59,7 +70,6 @@ _ = Task.Run(async () =>
                     ["telemetry"] = telemetry.AgeSeconds < 1.0,
                     ["commands"] = commands.Connected,
                     ["dvl"] = sensors.DvlConnected,
-                    ["pilot"] = pilot.Active,
                 },
                 ["sensors"] = sensors.Snapshot(),
             };
@@ -75,7 +85,12 @@ _ = Task.Run(async () =>
 });
 
 app.UseDefaultFiles();
-app.UseStaticFiles();
+// "no-cache": o navegador pode guardar as páginas, mas pergunta antes se mudaram. Sem isso, depois de
+// atualizar o painel ele continuava usando o app.js antigo.
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache",
+});
 app.UseWebSockets();
 
 app.Map("/ws", async context =>
@@ -89,7 +104,7 @@ app.Map("/ws", async context =>
     var client = hub.Add(socket);
     await hub.SendAsync(client, new JsonObject { ["type"] = "console", ["dir"] = "info", ["text"] = $"Painel conectado à ponte. Simulador em {simHost}." }.ToJsonString());
 
-    // Mensagens do navegador: {"type":"cmd","text":"MODE DEMO"}  ou  {"type":"pilot","surge":..,"sway":..,"heave":..,"yaw":..}
+    // Mensagens do navegador: {"type":"cmd","text":"MODE DEMO"}
     var buffer = new byte[8192];
     try
     {
@@ -99,14 +114,9 @@ app.Map("/ws", async context =>
             if (result.MessageType == WebSocketMessageType.Close) break;
 
             var message = JsonNode.Parse(Encoding.UTF8.GetString(buffer, 0, result.Count));
-            switch ((string?)message?["type"])
+            if ((string?)message?["type"] == "cmd")
             {
-                case "cmd":
-                    await commands.SendAsync((string?)message!["text"] ?? "");
-                    break;
-                case "pilot":
-                    pilot.Send(Num(message!, "surge"), Num(message!, "sway"), Num(message!, "heave"), Num(message!, "yaw"));
-                    break;
+                await commands.SendAsync((string?)message!["text"] ?? "");
             }
         }
     }
@@ -117,7 +127,12 @@ app.Map("/ws", async context =>
     }
 });
 
-Console.WriteLine($"Painel do ROVsim: http://localhost:{httpPort}   (simulador em {simHost}; Ctrl+C para sair)");
+Console.WriteLine($"Painel do ROVsim (simulador em {simHost}; Ctrl+C para sair)");
+Console.WriteLine($"  neste PC:          http://localhost:{httpPort}");
+foreach (var address in LocalNetworkAddresses())
+{
+    Console.WriteLine($"  em outro PC da rede: http://{address}:{httpPort}");
+}
 app.Run();
 
 static string? ArgValue(string[] args, string name)
@@ -126,7 +141,15 @@ static string? ArgValue(string[] args, string name)
     return index >= 0 && index + 1 < args.Length ? args[index + 1] : null;
 }
 
-static double Num(JsonNode node, string key) => node[key]?.GetValue<double>() ?? 0.0;
+// Endereços IPv4 desta máquina na rede local (para mostrar o link que outro PC pode abrir)
+static IEnumerable<string> LocalNetworkAddresses() =>
+    System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+        .Where(n => n.OperationalStatus == System.Net.NetworkInformation.OperationalStatus.Up
+                    && n.NetworkInterfaceType != System.Net.NetworkInformation.NetworkInterfaceType.Loopback)
+        .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+        .Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a.Address))
+        .Select(a => a.Address.ToString())
+        .Distinct();
 
 // =============================================================================
 // Navegadores conectados
@@ -354,7 +377,7 @@ static class Nmea
 }
 
 // =============================================================================
-// Ponte -> simulador: comandos (TCP 5002) e pilotagem (UDP 5000)
+// Ponte -> simulador: comandos (TCP 5002)
 // =============================================================================
 
 sealed class CommandLink(string simHost, int port, PanelHub hub)
@@ -376,10 +399,15 @@ sealed class CommandLink(string simHost, int port, PanelHub hub)
                 Connected = true;
                 await hub.ConsoleAsync("info", $"Conectado aos comandos (TCP {port}).");
 
+                // Pede ao simulador que mande telemetria e sensores UDP para ESTE computador. No mesmo PC
+                // não muda nada (127.0.0.1 já recebe); com a ponte em outro PC, é o que faz os dados chegarem.
+                await SendSilentlyAsync("TELEMETRY SUBSCRIBE");
+
                 // Cada linha que chega é uma resposta (OK/ERR) ou a mensagem de boas-vindas
                 using var reader = new StreamReader(stream, Encoding.UTF8);
                 while (await reader.ReadLineAsync(stop) is { } line)
                 {
+                    if (line.StartsWith("OK TELEMETRY SUBSCRIBE")) continue; // resposta da inscrição automática
                     await hub.ConsoleAsync("in", line);
                 }
             }
@@ -402,31 +430,18 @@ sealed class CommandLink(string simHost, int port, PanelHub hub)
             return;
         }
         await hub.ConsoleAsync("out", command);
+        await SendSilentlyAsync(command);
+    }
+
+    // Envia sem mostrar no console do painel
+    private async Task SendSilentlyAsync(string command)
+    {
+        var writer = _writer;
+        if (writer is null) return;
         await _writeLock.WaitAsync();
-        try { await _writer.WriteLineAsync(command); }
+        try { await writer.WriteLineAsync(command); }
         catch (Exception) { }
         finally { _writeLock.Release(); }
     }
 }
 
-sealed class PilotLink(string simHost, int port)
-{
-    private readonly UdpClient _udp = new();
-    private readonly Stopwatch _sinceLast = new();
-    private long _seq;
-
-    // "Ativo" enquanto o navegador estiver mandando comandos (o simulador tem o próprio watchdog de 0,5 s)
-    public bool Active => _sinceLast.IsRunning && _sinceLast.Elapsed.TotalSeconds < 0.5;
-
-    public void Send(double surge, double sway, double heave, double yaw)
-    {
-        var json = string.Format(CultureInfo.InvariantCulture,
-            "{{\"type\":\"cmd\",\"seq\":{0},\"surge\":{1:0.###},\"sway\":{2:0.###},\"heave\":{3:0.###},\"yaw\":{4:0.###}}}",
-            Interlocked.Increment(ref _seq), Clamp(surge), Clamp(sway), Clamp(heave), Clamp(yaw));
-        var bytes = Encoding.UTF8.GetBytes(json);
-        _udp.Send(bytes, bytes.Length, simHost, port);
-        _sinceLast.Restart();
-    }
-
-    private static double Clamp(double v) => Math.Clamp(v, -1.0, 1.0);
-}

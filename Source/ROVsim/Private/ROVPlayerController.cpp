@@ -35,12 +35,18 @@ AROVPawn* AROVPlayerController::FindROV() const
 	{
 		return Own;
 	}
-	// Observador: o ROV é uma cópia (simulated proxy) que a rede criou neste mundo
-	for (TActorIterator<AROVPawn> It(GetWorld()); It; ++It)
+	// Observador: o ROV é uma cópia (simulated proxy) que a rede criou neste mundo. Procurar entre todos os
+	// atores custa caro e o HUD pergunta a cada frame: guardamos o que achamos (ponteiro fraco: se o ROV
+	// for destruído, ele vira nulo sozinho e procuramos de novo).
+	if (!CachedROV.IsValid())
 	{
-		return *It;
+		for (TActorIterator<AROVPawn> It(GetWorld()); It; ++It)
+		{
+			CachedROV = *It;
+			break;
+		}
 	}
-	return nullptr;
+	return CachedROV.Get();
 }
 
 // =============================================================================
@@ -183,7 +189,7 @@ void AROVPlayerController::PlayerTick(float DeltaTime)
 		if (Now >= NextTraceTime)
 		{
 			NextTraceTime = Now + 0.1f;
-			const FVector Pos = ROV->GetActorLocation() / 100.f;
+			const FVector Pos = ROV->GetActorLocation() / ROVUnits::CmPerM;
 			UE_LOG(LogROV, Display, TEXT("NETTRACE %s pos=(%.3f,%.3f,%.3f)"),
 				IsObserver() ? TEXT("OBS") : TEXT("HOST"), Pos.X, Pos.Y, Pos.Z);
 		}
@@ -235,14 +241,14 @@ void AROVPlayerController::TickObserverTest(AROVPawn* ROV, float DeltaTime)
 	// suavização aparece como o ROV "teletransportando" alguns centímetros ou metros.
 	if (ROV)
 	{
-		const FVector Position = ROV->GetActorLocation() / 100.f;
+		const FVector Position = ROV->GetActorLocation() / ROVUnits::CmPerM;
 		// Ao entrar, a cópia nasce num lugar e a suavização da física a "puxa" até a posição real
 		// (1,5 m -> 0 em ~0,5 s no teste). Isso é a entrada do jogador, não falta de suavidade: ignora 3 s.
 		RovSeenTime += DeltaTime;
 		if (bHasLastPosition && DeltaTime > 0.f && RovSeenTime > 3.f)
 		{
 			const float Moved = (Position - LastObservedPosition).Size();
-			const float Expected = (ROV->GetVelocity() / 100.f).Size() * DeltaTime;
+			const float Expected = (ROV->GetVelocity() / ROVUnits::CmPerM).Size() * DeltaTime;
 			const float Jump = FMath::Max(0.f, Moved - Expected);
 			float& MaxJump = ROV->GetControlMode() == EROVControlMode::Simulator ? MaxJumpSimM : MaxJumpDemoM;
 			MaxJump = FMath::Max(MaxJump, Jump);
@@ -268,7 +274,7 @@ void AROVPlayerController::TickObserverTest(AROVPawn* ROV, float DeltaTime)
 		{
 			// Mesmos campos do log do servidor: comparando os dois logs no mesmo horário, os valores têm que bater
 			const FROVTelemetry& T = ROV->GetTelemetry();
-			const FVector Pos = ROV->GetActorLocation() / 100.f;
+			const FVector Pos = ROV->GetActorLocation() / ROVUnits::CmPerM;
 			UE_LOG(LogROV, Display,
 				TEXT("OBSERVER t=%5.1f pos=(%7.1f,%7.1f,%6.1f)m prof=%6.2fm rumo=%6.1f vel=(%+5.2f,%+5.2f,%+5.2f)m/s luzes=%s autos=%d/%d/%d corrente=%.1fkn swell=%.1fm"),
 				ObserverTime, Pos.X, Pos.Y, Pos.Z, T.DepthM, T.HeadingDeg,
@@ -276,7 +282,7 @@ void AROVPlayerController::TickObserverTest(AROVPawn* ROV, float DeltaTime)
 				ROV->AreLightsOn() ? TEXT("ON") : TEXT("OFF"),
 				static_cast<int32>(ROV->GetHeadingPhase()), static_cast<int32>(ROV->GetVerticalPhase()),
 				static_cast<int32>(ROV->GetPositionPhase()),
-				ROV->GetCurrentVelocityMs().Size() / 0.514444f, ROV->GetSwellHeightM());
+				ROV->GetCurrentVelocityMs().Size() * ROVUnits::KnotsPerMs, ROV->GetSwellHeightM());
 		}
 	}
 
@@ -299,10 +305,10 @@ void AROVPlayerController::TickObserverTest(AROVPawn* ROV, float DeltaTime)
 
 	if (ObserverTime >= ObserverTestDuration)
 	{
-		// Critério: no simulador o ROV não pode "pular" mais que 25 cm num frame, mesmo com rede ruim.
-		// O modo demonstração (sem física) não tem suavização: só registramos, para comparar.
+		// Critério: o ROV não pode "pular" mais que 25 cm num frame, mesmo com rede ruim. No simulador quem
+		// suaviza é a Unreal (física replicada); no demo, a extrapolação do AROVPawn::SmoothObserverCopy.
 		UE_LOG(LogROV, Display, TEXT("OBSERVER CHECK suavidade: %s (maior salto %.3f m no simulador, %.3f m no demo; limite 0,25 m)"),
-			MaxJumpSimM < 0.25f ? TEXT("PASSOU") : TEXT("FALHOU"), MaxJumpSimM, MaxJumpDemoM);
+			MaxJumpSimM < 0.25f && MaxJumpDemoM < 0.25f ? TEXT("PASSOU") : TEXT("FALHOU"), MaxJumpSimM, MaxJumpDemoM);
 		UE_LOG(LogROV, Display, TEXT("OBSERVER TEST concluído"));
 		bObserverTest = false;
 		FGenericPlatformMisc::RequestExit(false, TEXT("ROVObserverTest"));

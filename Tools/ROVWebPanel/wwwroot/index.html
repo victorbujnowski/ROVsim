@@ -13,7 +13,9 @@
       <span class="link" id="link-ws" title="Navegador ↔ ponte (WebSocket)">Ponte</span>
       <span class="link" id="link-telemetry" title="Telemetria JSON, UDP 5001">Telemetria UDP 5001</span>
       <span class="link" id="link-commands" title="Comandos com resposta, TCP 5002">Comandos TCP 5002</span>
-      <span class="link" id="link-dvl" title="Sensor DVL, TCP 10010">DVL TCP 10010</span>    </div>
+      <span class="link" id="link-dvl" title="Sensor DVL, TCP 10010">DVL TCP 10010</span>
+      <span class="sim-host" id="sim-host" title="Endereço do simulador (opção --sim da ponte)"></span>
+    </div>
     <div class="badges">
       <span class="badge" id="badge-mode">—</span>
       <span class="badge" id="badge-control">—</span>
@@ -82,6 +84,7 @@
         <button class="switch" id="sw-mode">Modo</button>
         <button class="switch" id="sw-lights">Luzes</button>
         <button class="switch" id="sw-camera">Câmera</button>
+        <button class="switch" id="sw-telemetry" title="Liga/desliga o envio da telemetria (tecla T no simulador)">Telemetria</button>
         <button data-cmd="RESET" class="danger">Reset</button>
       </div>
       <!-- Autos: o botão liga/desliga segurando o valor atual; o campo + "Ir" vai para um alvo -->

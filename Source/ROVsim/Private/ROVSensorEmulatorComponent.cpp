@@ -1,5 +1,6 @@
 #include "ROVSensorEmulatorComponent.h"
 
+#include "ROVNetUtils.h"
 #include "ROVNmea.h"
 #include "ROVPawn.h"
 #include "Common/TcpSocketBuilder.h"
@@ -7,8 +8,6 @@
 #include "HAL/Runnable.h"
 #include "HAL/RunnableThread.h"
 #include "HAL/Event.h"
-#include "Sockets.h"
-#include "SocketSubsystem.h"
 #include <atomic>
 
 #if PLATFORM_WINDOWS
@@ -16,11 +15,6 @@
 #include <windows.h>
 #include "Windows/HideWindowsPlatformTypes.h"
 #endif
-
-namespace
-{
-	constexpr float MsToKnots = 1.f / 0.514444f;
-}
 
 // =============================================================================
 // Escritor serial: uma thread só para escrever na porta COM
@@ -221,15 +215,15 @@ void UROVSensorEmulatorComponent::EndPlay(const EEndPlayReason::Type EndPlayReas
 	FSocket* Pending = nullptr;
 	while (PendingTcpClients.Dequeue(Pending))
 	{
-		CloseSocket(Pending);
+		ROVNet::DestroySocket(Pending);
 	}
 	for (FSocket*& Client : TcpClients)
 	{
-		CloseSocket(Client);
+		ROVNet::DestroySocket(Client);
 	}
 	TcpClients.Empty();
-	CloseSocket(TcpListenSocket);
-	CloseSocket(UdpSocket);
+	ROVNet::DestroySocket(TcpListenSocket);
+	ROVNet::DestroySocket(UdpSocket);
 
 	Super::EndPlay(EndPlayReason);
 }
@@ -281,7 +275,7 @@ void UROVSensorEmulatorComponent::ServiceTcpClients()
 		int32 BytesRead = 0;
 		if (!TcpClients[Index]->Recv(Discard, sizeof(Discard), BytesRead))
 		{
-			CloseSocket(TcpClients[Index]);
+			ROVNet::DestroySocket(TcpClients[Index]);
 			TcpClients.RemoveAtSwap(Index);
 			UE_LOG(LogROV, Display, TEXT("Sensores: cliente TCP desconectou (%d restantes)"), TcpClients.Num());
 		}
@@ -309,10 +303,15 @@ void UROVSensorEmulatorComponent::Emit(FROVSensorOutput& Output, const FString& 
 	case EROVSensorTransport::Udp:
 		if (UdpSocket)
 		{
-			// Uma frase por datagrama: quem lê recebe frases inteiras, sem precisar de framing
-			const TSharedRef<FInternetAddr> Target = FIPv4Endpoint(UdpTargetAddress, Output.UdpPort).ToInternetAddr();
-			int32 BytesSent = 0;
-			bSent = UdpSocket->SendTo(Bytes, Size, BytesSent, *Target);
+			// Uma frase por datagrama: quem lê recebe frases inteiras, sem precisar de framing.
+			// Vai para a máquina local e para cada painel remoto inscrito (TELEMETRY SUBSCRIBE).
+			TArray<FIPv4Address> Targets = { UdpTargetAddress };
+			if (const AROVPawn* ROV = Cast<AROVPawn>(GetOwner()))
+			{
+				Targets.Append(ROV->GetDataSubscribers());
+			}
+			ROVNet::SendToAll(UdpSocket, Sentence, Targets, Output.UdpPort);
+			bSent = true;
 		}
 		break;
 
@@ -367,8 +366,8 @@ FString UROVSensorEmulatorComponent::BuildSentence(EROVSensorKind Kind) const
 		// Com corrente, os dois são diferentes; é assim que um DVL real ajuda a estimar a corrente.
 		const FVector GroundWorld = ROV->GetActorQuat().RotateVector(T.LocalVelocityMs);
 		// A água = corrente + órbita do swell no ponto do ROV
-		const FVector Water = ROV->GetActorQuat().UnrotateVector(GroundWorld - ROV->GetWaterVelocityMs(ROV->GetActorLocation())) * MsToKnots;
-		const FVector Ground = T.LocalVelocityMs * MsToKnots;
+		const FVector Water = ROV->GetActorQuat().UnrotateVector(GroundWorld - ROV->GetWaterVelocityMs(ROV->GetActorLocation())) * ROVUnits::KnotsPerMs;
+		const FVector Ground = T.LocalVelocityMs * ROVUnits::KnotsPerMs;
 		return ROVNmea::Sentence(FString::Printf(TEXT("VDVBW,%.2f,%.2f,A,%.2f,%.2f,A"), Water.X, Water.Y, Ground.X, Ground.Y));
 	}
 
@@ -384,14 +383,4 @@ FString UROVSensorEmulatorComponent::BuildSentence(EROVSensorKind Kind) const
 			: ROVNmea::Sentence(TEXT("SDDPT,,0.0"));
 	}
 	return FString();
-}
-
-void UROVSensorEmulatorComponent::CloseSocket(FSocket*& Socket)
-{
-	if (Socket)
-	{
-		Socket->Close();
-		ISocketSubsystem::Get(PLATFORM_SOCKETSUBSYSTEM)->DestroySocket(Socket);
-		Socket = nullptr;
-	}
 }

@@ -1,4 +1,4 @@
-// Painel do ROVsim: recebe o estado da ponte por WebSocket e manda comandos e pilotagem de volta.
+// Painel do ROVsim: recebe o estado da ponte por WebSocket e manda os comandos TCP de volta.
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -44,6 +44,8 @@ function onState(state) {
   setLink("link-telemetry", state.links.telemetry);
   setLink("link-commands", state.links.commands);
   setLink("link-dvl", state.links.dvl);
+  $("sim-host").textContent = `simulador: ${state.sim}`;
+  updateTelemetrySwitch(state.links);
   renderSensors(state.sensors);
 
   const t = state.links.telemetry ? state.telemetry : null;
@@ -337,6 +339,21 @@ const SWITCHES = {
     command: (t) => (t.swell && t.swell.height > 0 ? "SWELL 0" : swellCommand()),
   },
 };
+
+// Telemetria: botão à parte. Desligada, não chega estado nenhum do simulador; por isso o estado do botão
+// vem de "está chegando telemetria?", e ele funciona sempre que há conexão de comandos.
+let telemetryFlowing = false;
+function updateTelemetrySwitch(links) {
+  telemetryFlowing = !!links.telemetry;
+  const button = $("sw-telemetry");
+  button.disabled = !links.commands;
+  button.textContent = `Telemetria: ${telemetryFlowing ? "ON" : "OFF"}`;
+  button.classList.toggle("on", telemetryFlowing);
+}
+$("sw-telemetry").addEventListener("click", (e) => {
+  e.preventDefault();
+  sendCommand(telemetryFlowing ? "TELEMETRY OFF" : "TELEMETRY ON");
+});
 
 function updateSwitches(t) {
   for (const [id, sw] of Object.entries(SWITCHES)) {

@@ -49,6 +49,7 @@ public:
 	/** O ROV da partida (o próprio pawn, ou o do servidor para um observador) */
 	AROVPawn* FindROV() const;
 
+
 	EROVObserverView GetObserverView() const { return ObserverView; }
 
 private:
@@ -88,5 +89,7 @@ private:
 	bool bHasLastPosition = false;
 	float RovSeenTime = 0.f;    // há quanto tempo o ROV chegou: os primeiros 3 s são a convergência inicial (não contam)
 	float MaxJumpSimM = 0.f;   // no modo simulador (física suavizada pela Unreal)
-	float MaxJumpDemoM = 0.f;  // no modo demonstração (sem física)
+	float MaxJumpDemoM = 0.f;  // no modo demonstração (sem física: suavizado pelo próprio ROV)
+
+	mutable TWeakObjectPtr<AROVPawn> CachedROV; // ver FindROV
 };

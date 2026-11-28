@@ -114,7 +114,6 @@ protected:
 private:
 	void Emit(FROVSensorOutput& Output, const FString& Sentence);
 	void ServiceTcpClients();
-	void CloseSocket(FSocket*& Socket);
 
 	// ATENÇÃO: thread do listener. Só enfileira.
 	bool OnTcpConnectionAccepted(FSocket* ClientSocket, const FIPv4Endpoint& ClientEndpoint);

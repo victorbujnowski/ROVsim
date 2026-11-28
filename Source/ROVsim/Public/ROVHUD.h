@@ -4,15 +4,19 @@
 #include "GameFramework/HUD.h"
 #include "ROVHUD.generated.h"
 
+class AROVPawn;
+struct FROVTelemetry;
+
 /**
  * HUD de telemetria do ROV, organizado em seções como o console de um piloto:
  *
- *   barra de estado (modo, câmera, luzes, quem está no controle)
- *   NAVEGAÇÃO        profundidade, altitude, rumo, pitch, roll
- *   VELOCIDADE       avanço, lateral, vertical, giro (em relação ao fundo)
- *   PROPULSORES      barras com o empuxo de cada eixo
- *   PILOTO AUTOMÁTICO alvos e desvios
- *   AMBIENTE         corrente, parte submersa, massa
+ *   barra de estado   modo, câmera, luzes, telemetria, quem está no controle
+ *   NAVEGAÇÃO         profundidade, altitude, rumo, pitch, roll
+ *   VELOCIDADE        avanço, lateral, vertical, giro (em relação ao fundo)
+ *   PROPULSORES       barras com o empuxo de cada eixo
+ *   PILOTO AUTOMÁTICO fase, alvo e desvio de cada auto
+ *   AMBIENTE          corrente, swell, parte submersa, massa
+ *   SENSORES          saída NMEA de cada sensor emulado
  *
  * Cada linha tem nome, valor com unidade e uma explicação curta do que o número significa.
  */
@@ -41,6 +45,28 @@ private:
 		float Percent = 0.f;
 	};
 
+	/** O que todas as seções precisam saber neste frame */
+	struct FHudFrame
+	{
+		const AROVPawn* ROV = nullptr;
+		bool bSim = true;        // modo simulador (senão demonstração)
+		bool bCockpit = false;   // câmera de cockpit ativa
+		bool bObserver = false;  // este jogador só observa (multiplayer)
+		FLinearColor Accent;     // cor do modo: ciano no simulador, âmbar no demo
+	};
+
+	// --- Seções (cada uma devolve a altura que ocupou) ---
+	float DrawStatus(const FHudFrame& Frame);
+	float DrawNavigation(const FHudFrame& Frame, float Y);
+	float DrawVelocity(const FHudFrame& Frame, float Y);
+	float DrawThrusters(const FHudFrame& Frame, float Y);
+	float DrawAutopilots(const FHudFrame& Frame, float Y);
+	float DrawEnvironment(const FHudFrame& Frame, float Y);
+	float DrawSensors(const FHudFrame& Frame, float Y);
+	void DrawHelp(const FHudFrame& Frame);
+	void DrawCockpitReticle();
+
+	// --- Blocos de desenho ---
 	/** Desenha uma seção com título e linhas alinhadas em colunas. Devolve a altura usada. */
 	float DrawSection(const FString& Title, const TArray<FHudRow>& Rows, float X, float Y, bool bAlignRight, const FLinearColor& Accent, float MinWidth = 0.f);
 

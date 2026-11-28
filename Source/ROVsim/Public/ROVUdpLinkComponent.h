@@ -4,10 +4,11 @@
 #include "Components/ActorComponent.h"
 #include "Containers/Queue.h"
 #include "Common/UdpSocketReceiver.h"
+#include "Interfaces/IPv4/IPv4Address.h"
 #include "ROVUdpLinkComponent.generated.h"
 
 class FSocket;
-class FInternetAddr;
+class FJsonObject;
 
 /** Um comando de pilotagem recebido pela rede, já convertido do JSON */
 struct FROVRemoteCommand
@@ -18,10 +19,11 @@ struct FROVRemoteCommand
 };
 
 /**
- * Link UDP do ROV: recebe comandos de pilotagem (porta 5000) e envia telemetria (porta 5001).
+ * Link UDP do ROV: recebe comandos de pilotagem (porta 5000) e envia telemetria JSON (porta 5001).
  *
  * A leitura do socket roda numa thread própria (FUdpSocketReceiver) para nunca travar o jogo.
  * Os comandos passam para o game thread por uma fila thread-safe e são aplicados no Tick.
+ * A telemetria pode ser ligada/desligada durante o jogo (tecla T, botão View, comando TCP TELEMETRY).
  */
 UCLASS(ClassGroup = (ROV), meta = (BlueprintSpawnableComponent))
 class ROVSIM_API UROVUdpLinkComponent : public UActorComponent
@@ -36,6 +38,14 @@ public:
 	/** true enquanto chegam comandos dentro do timeout */
 	bool IsRemoteActive() const { return bRemoteActive; }
 
+	/** Liga/desliga o envio da telemetria (os comandos UDP continuam funcionando) */
+	void SetTelemetryEnabled(bool bEnable);
+	bool IsTelemetryEnabled() const { return bTelemetryEnabled; }
+	float GetTelemetryRateHz() const { return TelemetryRateHz; }
+
+	/** Quantos pacotes de telemetria já saíram (o número de sequência do último) */
+	uint32 GetTelemetryPacketsSent() const { return TelemetrySequence; }
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -43,6 +53,7 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "ROV|UDP")
 	int32 CommandPort = 5000;
 
+	/** Destino padrão da telemetria (a mesma máquina). Painéis em outros PCs entram como assinantes do ROV. */
 	UPROPERTY(EditAnywhere, Category = "ROV|UDP")
 	FString TelemetryAddress = TEXT("127.0.0.1");
 
@@ -51,6 +62,9 @@ protected:
 
 	UPROPERTY(EditAnywhere, Category = "ROV|UDP")
 	float TelemetryRateHz = 10.f;
+
+	UPROPERTY(EditAnywhere, Category = "ROV|UDP")
+	bool bTelemetryEnabled = true;
 
 	/** Sem comando por este tempo, os propulsores são zerados (failsafe / watchdog) */
 	UPROPERTY(EditAnywhere, Category = "ROV|UDP")
@@ -61,14 +75,14 @@ private:
 	// Aqui só se pode ler o pacote e colocar na fila - nada de mexer no ROV.
 	void OnDataReceived(const FArrayReaderPtr& Data, const FIPv4Endpoint& Sender);
 
+	void ApplyPendingCommands(float DeltaTime);
 	void SendTelemetry();
+	TSharedRef<FJsonObject> BuildTelemetryJson(); // também avança o número de sequência
 
 	FSocket* CommandSocket = nullptr;
 	FSocket* TelemetrySocket = nullptr;
 	TUniquePtr<FUdpSocketReceiver> Receiver;
-
-	// Destino da telemetria (IP + porta), montado uma vez no BeginPlay
-	TSharedPtr<FInternetAddr> TelemetryEndpoint;
+	FIPv4Address TelemetryTarget; // TelemetryAddress já convertido (BeginPlay)
 
 	// Fila de 1 produtor (thread de rede) e 1 consumidor (game thread): segura sem lock
 	TQueue<FROVRemoteCommand, EQueueMode::Spsc> PendingCommands;

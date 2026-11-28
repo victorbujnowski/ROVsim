@@ -2,128 +2,132 @@
 
 # ROVsim
 
-**A work-class ROV simulator in Unreal Engine 5 / C++ — real hydrodynamics, autopilots, NMEA sensors, a web surface console and multiplayer observers.**
+[English](README.en.md) · **Português**
+
+**Simulador de ROV work-class em Unreal Engine 5 / C++ — hidrodinâmica real, pilotos automáticos, sensores NMEA, console web de superfície e observadores em multiplayer.**
 
 ![Unreal Engine](https://img.shields.io/badge/Unreal%20Engine-5.8-0E1128?logo=unrealengine)
 ![C++](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus)
 ![.NET](https://img.shields.io/badge/.NET-8-512BD4?logo=dotnet)
-![Platform](https://img.shields.io/badge/platform-Windows-0078D6?logo=windows)
-![Tests](https://img.shields.io/badge/smoke%20test-10%2F10%20checks-2EA44F)
+![Plataforma](https://img.shields.io/badge/plataforma-Windows-0078D6?logo=windows)
+![Testes](https://img.shields.io/badge/smoke%20test-10%2F10%20verifica%C3%A7%C3%B5es-2EA44F)
 
-![Station keeping against a cross current and swell](docs/images/hud-station-keeping.png)
+![Station keeping contra corrente lateral e swell](docs/images/hud-station-keeping.png)
 
-<sub>Station keeping at 15 m against a 1 kn cross current and 2 m swell: heading, depth and position held, the sway thruster pushing against the current.</sub>
+<sub>Station keeping a 15 m contra 1 nó de corrente lateral e swell de 2 m: rumo, profundidade e posição mantidos, com o propulsor lateral empurrando contra a corrente.</sub>
 
 </div>
 
 ---
 
-## Overview
+## Visão geral
 
-ROVsim simulates MBARI's **Doc Ricketts**, a 4.7-tonne work-class ROV, using its published specifications
-(mass, dimensions, thrust) to drive a **6-DOF hydrodynamic model**. It is built the way an offshore
-training/operations simulator is: the vehicle can be flown from the keyboard or a gamepad, or from
-outside through the same kind of interfaces a real ROV exposes — UDP pilot commands, a TCP command
-protocol, a telemetry stream and **NMEA 0183 sensor outputs** over UDP, TCP and serial.
+O ROVsim simula o **Doc Ricketts** da MBARI, um ROV work-class de 4,7 toneladas, usando as especificações
+publicadas (massa, dimensões, empuxo) para alimentar um **modelo hidrodinâmico de 6 graus de liberdade**.
+Ele foi construído como um simulador offshore de treinamento/operação: o veículo pode ser pilotado pelo
+teclado ou por um gamepad, ou de fora, pelos mesmos tipos de interface que um ROV real oferece —
+comandos de pilotagem por UDP, um protocolo de comandos por TCP, um fluxo de telemetria e **saídas de
+sensores NMEA 0183** por UDP, TCP e serial.
 
-A topside **web console** shows everything a pilot or supervisor needs, can run on another computer, and
-other players can join a session as **observers** over the network.
+Um **console web de superfície** mostra tudo o que o piloto ou o supervisor precisa, pode rodar em outro
+computador, e outros jogadores podem entrar na sessão como **observadores** pela rede.
 
-### Highlights
+### Destaques
 
-- **Physics from the datasheet** — buoyancy with a righting moment, per-axis Fossen drag on the
-  water-relative velocity, added mass, thruster lag, weathervane effect.
-- **Ocean environment** — current, and **swell** from linear (Airy) wave theory with Morison inertia
-  forces: the vehicle rides the wave orbits and the motion decays with depth as e^(−kz).
-- **Autopilots like commercial consoles** — heading, depth, altitude and **station keeping (DP)**,
-  with a notch **wave filter** and gain scheduling so the thrusters fight the current, not each wave.
-- **Real-vehicle interfaces** — UDP/TCP protocols with watchdog, framing and validation; five emulated
-  instruments speaking NMEA (gyro, motion sensor, DVL, depth sensor, altimeter).
-- **Web surface console** — ASP.NET Core bridge + WebSocket dashboard; one-click package published by
-  **GitHub Actions** to use it on another PC.
-- **Multiplayer** — server-authoritative listen server, observers with a free camera; smoothing verified
-  under an emulated 200 ms / 5 % loss link.
-- **Automated validation** — an in-game smoke test with 10 quantitative checks, unit tests, and a
-  network test that measures delay and error between host and observer.
+- **Física a partir da ficha técnica** — empuxo com momento de restauração, arrasto de Fossen por eixo
+  sobre a velocidade relativa à água, massa adicional, atraso dos propulsores, efeito cata-vento.
+- **Ambiente oceânico** — corrente e **swell** pela teoria linear de ondas (Airy) com as forças de inércia
+  de Morison: o veículo acompanha as órbitas da onda, e o movimento diminui com a profundidade como e^(−kz).
+- **Pilotos automáticos como em consoles comerciais** — rumo, profundidade, altitude e **station keeping
+  (DP)**, com um **filtro de ondas** notch e gain scheduling, para os propulsores combaterem a corrente e
+  não cada onda.
+- **Interfaces de veículo real** — protocolos UDP/TCP com watchdog, framing e validação; cinco
+  instrumentos emulados falando NMEA (girobússola, sensor de movimento, DVL, profundímetro, altímetro).
+- **Console web de superfície** — ponte em ASP.NET Core + painel por WebSocket; pacote de um clique
+  publicado pelo **GitHub Actions** para usar em outro PC.
+- **Multiplayer** — listen server com servidor autoritativo e observadores com câmera livre; suavização
+  verificada com um enlace emulado de 200 ms de atraso e 5% de perda.
+- **Validação automática** — um smoke test dentro do jogo com 10 verificações quantitativas, testes
+  unitários e um teste de rede que mede atraso e erro entre host e observador.
 
-## Screenshots
+## Imagens
 
 | | |
 |:---:|:---:|
-| ![Seabed with the ROV lights](docs/images/seabed-lights.png) | ![Pilot camera with marine snow](docs/images/cockpit-marine-snow.png) |
-| On the seabed: headlights, sensor outputs in the HUD | Pilot (cockpit) camera with Niagara marine snow |
-| ![Multiplayer observer](docs/images/multiplayer-observer.png) | ![Web surface console](docs/images/web-panel.png) |
-| Multiplayer observer with a free orbit camera | Web surface console: instruments, switches, NMEA sensors |
+| ![Fundo do mar com os faróis do ROV](docs/images/seabed-lights.png) | ![Câmera do piloto com neve marinha](docs/images/cockpit-marine-snow.png) |
+| No fundo: faróis e saídas dos sensores no HUD | Câmera do piloto (cockpit) com neve marinha em Niagara |
+| ![Observador do multiplayer](docs/images/multiplayer-observer.png) | ![Console web de superfície](docs/images/web-panel.png) |
+| Observador do multiplayer com câmera livre em órbita | Console web: instrumentos, botões, sensores NMEA |
 
-## Architecture
+## Arquitetura
 
 ```mermaid
 flowchart LR
-    subgraph SIM["Simulator · Unreal Engine 5 (listen server)"]
-        PAWN["AROVPawn<br/>physics · autopilots · input"]
-        UDP["UdpLink<br/>UDP 5000 in · 5001 out"]
+    subgraph SIM["Simulador · Unreal Engine 5 (listen server)"]
+        PAWN["AROVPawn<br/>física · autos · input"]
+        UDP["UdpLink<br/>UDP 5000 entra · 5001 sai"]
         TCP["TcpCommands<br/>TCP 5002"]
         SENS["SensorEmulator<br/>NMEA UDP · TCP · COM"]
         PAWN --- UDP & TCP & SENS
     end
 
-    subgraph TOP["Topside PC (same or another computer)"]
-        BRIDGE["ROVWebPanel bridge<br/>ASP.NET Core"]
-        BROWSER["Browser dashboard"]
+    subgraph TOP["PC de superfície (o mesmo ou outro computador)"]
+        BRIDGE["Ponte ROVWebPanel<br/>ASP.NET Core"]
+        BROWSER["Painel no navegador"]
         BRIDGE <-- "WebSocket 10 Hz" --> BROWSER
     end
 
-    OBS["Observer clients<br/>(Unreal replication)"]
-    EXT["External tools<br/>PowerShell · any UDP/TCP client"]
+    OBS["Observadores<br/>(replicação da Unreal)"]
+    EXT["Ferramentas externas<br/>PowerShell · qualquer cliente UDP/TCP"]
 
-    UDP -- "telemetry JSON" --> BRIDGE
+    UDP -- "telemetria JSON" --> BRIDGE
     SENS -- "NMEA 0183" --> BRIDGE
-    BRIDGE -- "commands · TELEMETRY SUBSCRIBE" --> TCP
-    EXT -- "pilot commands" --> UDP
-    SIM -- "movement + FROVNetState" --> OBS
+    BRIDGE -- "comandos · TELEMETRY SUBSCRIBE" --> TCP
+    EXT -- "comandos de pilotagem" --> UDP
+    SIM -- "movimento + FROVNetState" --> OBS
 ```
 
-The simulator never talks to the dashboard directly: the bridge uses **only the simulator's network
-interfaces**, exactly as a real topside console talks to a vehicle.
+O simulador nunca fala direto com o painel: a ponte usa **apenas as interfaces de rede do simulador**,
+exatamente como um console de superfície real fala com um veículo.
 
-## Simulation model
+## Modelo de simulação
 
-| Model | Implementation |
+| Modelo | Implementação |
 |---|---|
-| Mass, hull | 4,763 kg; collision box 3.66 × 1.83 × 2.13 m (MBARI specs) |
-| Buoyancy | Archimedes, ρ = 1025 kg/m³, V = 4.66 m³ → ~13 kg net positive; center of buoyancy 20 cm above CG → righting moment |
-| Drag | Per-axis linear + quadratic (diagonal Fossen model) on the **water-relative** velocity; projected areas 3.9 / 7.8 / 6.7 m² |
-| Added mass | 0.4 / 0.7 / 0.9 of the mass (surge / sway / heave), 0.5 for inertia |
-| Thrusters | Surge 650 kgf, heave 550 kgf; 0.25 s first-order lag; no thrust out of the water |
-| Current | Speed and direction it flows *toward*; lateral force acts 30 cm aft of the CG, so a cross current yaws the bow into it |
-| Swell | Linear deep-water waves (λ = gT²/2π): orbital velocity a·ω·e^(−kz) in the drag, Morison inertia (Froude-Krylov + added mass) with convective acceleration, surface elevation in the submerged fraction, λ/7 breaking limit, 2-period ramp-up |
+| Massa, casco | 4.763 kg; caixa de colisão de 3,66 × 1,83 × 2,13 m (ficha da MBARI) |
+| Empuxo | Arquimedes, ρ = 1025 kg/m³, V = 4,66 m³ → ~13 kg de flutuação positiva; centro de carena 20 cm acima do CG → momento de restauração |
+| Arrasto | Linear + quadrático por eixo (modelo diagonal de Fossen) sobre a velocidade **relativa à água**; áreas projetadas de 3,9 / 7,8 / 6,7 m² |
+| Massa adicional | 0,4 / 0,7 / 0,9 da massa (surge / sway / heave), 0,5 para a inércia |
+| Propulsores | Surge 650 kgf, heave 550 kgf; atraso de 1ª ordem de 0,25 s; sem empuxo fora d'água |
+| Corrente | Velocidade e direção *para onde* a água vai; a força lateral atua 30 cm atrás do CG, então uma corrente lateral gira a proa para dentro dela |
+| Swell | Ondas lineares de águas profundas (λ = gT²/2π): velocidade orbital a·ω·e^(−kz) no arrasto, inércia de Morison (Froude-Krylov + massa adicional) com aceleração convectiva, elevação da superfície na fração submersa, limite de quebra λ/7, rampa de entrada de 2 períodos |
 
-Resulting performance matches a real work-class ROV: surge ≈ 1.6 m/s (3.2 kn), heave ≈ 1.2 m/s,
-yaw ≈ 29 °/s. A **Demo mode** swaps the physics for arcade kinematics with swept collision.
+O desempenho resultante bate com um ROV work-class real: surge ≈ 1,6 m/s (3,2 nós), heave ≈ 1,2 m/s,
+yaw ≈ 29 °/s. Um **modo Demonstração** troca a física por cinemática estilo arcade, com colisão por varredura.
 
-## Autopilots and wave filtering
+## Pilotos automáticos e filtro de ondas
 
-- **Auto heading** — PID on the shortest-path heading error; the integral cancels the weathervane torque
-  when the vehicle is held against a cross current.
-- **Auto depth / altitude** — PID on the heave axis (altitude from a downward altimeter ray).
-- **Station keeping (DP)** — one PID per world axis (North, East); the integral learns the current force,
-  and the requested force is rotated into the hull frame and split between surge and sway.
-- **Wave filter** — a 2nd-order notch at the swell frequency removes wave motion from position, depth and
-  velocity. The depth loop switches to slower gains with swell (gain scheduling): a notch near the loop
-  bandwidth produced a ±1.8 m limit cycle during development.
-- **Pilot-friendly behaviour** — as in commercial consoles, pilot input moves the target; on release the
-  autopilot brakes and latches the target where the vehicle stops (*adjusting → braking → holding*).
+- **Auto rumo** — PID sobre o erro de rumo pelo caminho mais curto; o termo integral cancela o torque do
+  cata-vento quando o veículo é mantido contra uma corrente lateral.
+- **Auto profundidade / altitude** — PID no eixo de heave (a altitude vem de um raio de altímetro para baixo).
+- **Station keeping (DP)** — um PID por eixo do mundo (Norte, Leste); o integral aprende a força da
+  corrente, e a força pedida é girada para o referencial do casco e dividida entre surge e sway.
+- **Filtro de ondas** — um notch de 2ª ordem na frequência do swell remove o movimento da onda da posição,
+  da profundidade e das velocidades. Com swell, o laço de profundidade passa para ganhos mais lentos (gain
+  scheduling): durante o desenvolvimento, um notch perto da banda do laço produziu um ciclo-limite de ±1,8 m.
+- **Comportamento amigável ao piloto** — como nos consoles comerciais, o comando do piloto move o alvo; ao
+  soltar, o auto freia e grava o alvo onde o veículo parou (*ajustando → freando → segurando*).
 
 ## Interfaces
 
-| Port | Protocol | Direction | Content |
+| Porta | Protocolo | Sentido | Conteúdo |
 |---|---|---|---|
-| 5000 | UDP · JSON | in | Pilot commands (`surge`, `sway`, `heave`, `yaw`, sequence number) with a 0.5 s failsafe watchdog |
-| 5001 | UDP · JSON | out | Telemetry at 10 Hz — navigation, velocities, thrust, environment, autopilot phases (on/off) |
-| 5002 | TCP · text | in/out | Command protocol with `OK`/`ERR` replies |
-| 10001–10004 | UDP · NMEA | out | Gyro `$HEHDT` 10 Hz, motion `$PRDID` 20 Hz, depth `$PRSMD` 2 Hz, altimeter `$SDDPT` 5 Hz |
-| 10010 | TCP · NMEA | out | DVL `$VDVBW` 5 Hz (water and ground speed) |
-| COM20 | Serial · NMEA | out | Depth and altimeter as classic serial instruments (9600 8N1); UDP fallback while the port is absent |
+| 5000 | UDP · JSON | entra | Comandos de pilotagem (`surge`, `sway`, `heave`, `yaw`, número de sequência) com watchdog de segurança de 0,5 s |
+| 5001 | UDP · JSON | sai | Telemetria a 10 Hz — navegação, velocidades, empuxo, ambiente, fases dos autos (liga/desliga) |
+| 5002 | TCP · texto | entra/sai | Protocolo de comandos com respostas `OK`/`ERR` |
+| 10001–10004 | UDP · NMEA | sai | Girobússola `$HEHDT` 10 Hz, movimento `$PRDID` 20 Hz, profundidade `$PRSMD` 2 Hz, altímetro `$SDDPT` 5 Hz |
+| 10010 | TCP · NMEA | sai | DVL `$VDVBW` 5 Hz (velocidade em relação à água e ao fundo) |
+| COM20 | Serial · NMEA | sai | Profundidade e altímetro como instrumentos seriais clássicos (9600 8N1); reserva por UDP enquanto a porta não existir |
 
 ```text
 > SWELL 2 10 270
@@ -134,150 +138,154 @@ OK AUTO POS -45.5 46.0
 ERR use CURRENT <nos> <direcao_graus>  (ex.: CURRENT 1.5 90)
 ```
 
-Commands: `PING`, `STATUS`, `RESET`, `MODE SIM|DEMO`, `LIGHTS ON|OFF`, `CAMERA EXT|COCKPIT`,
-`CURRENT <kn> <toward°>`, `SWELL <m> <s> <from°>`, `AUTO HEADING|DEPTH|ALT ON|OFF|<value>`,
-`AUTO POS ON|OFF|<north> <east>`, `AUTO OFF`, `TELEMETRY ON|OFF|SUBSCRIBE|UNSUBSCRIBE`.
-Inputs are validated and replies report the values actually applied (e.g. a swell height clipped by the
-breaking limit).
+Comandos: `PING`, `STATUS`, `RESET`, `MODE SIM|DEMO`, `LIGHTS ON|OFF`, `CAMERA EXT|COCKPIT`,
+`CURRENT <nós> <para°>`, `SWELL <m> <s> <de°>`, `AUTO HEADING|DEPTH|ALT ON|OFF|<valor>`,
+`AUTO POS ON|OFF|<norte> <leste>`, `AUTO OFF`, `TELEMETRY ON|OFF|SUBSCRIBE|UNSUBSCRIBE`.
+As entradas são validadas e as respostas informam os valores realmente aplicados (por exemplo, uma altura
+de swell cortada pelo limite de quebra).
 
-## Web surface console
+## Console web de superfície
 
-`Tools/ROVWebPanel` is a dependency-free ASP.NET Core bridge that turns the UDP/TCP/NMEA streams into a
-10 Hz WebSocket dashboard: compass with autopilot target, artificial horizon, velocities and thrust,
-autopilot phases, environment, 60 s charts, live NMEA decoding with rate and checksum statistics, on/off
-switches that always reflect the simulator state, and a console for the TCP protocol.
+`Tools/ROVWebPanel` é uma ponte em ASP.NET Core, sem dependências de terceiros, que transforma os fluxos
+UDP/TCP/NMEA num painel por WebSocket a 10 Hz: bússola com o alvo do auto, horizonte artificial,
+velocidades e empuxo, fases dos autos, ambiente, gráficos dos últimos 60 s, decodificação NMEA ao vivo com
+taxa e estatística de checksum, botões liga/desliga que sempre refletem o estado do simulador e um console
+para o protocolo TCP.
 
-**On another computer**, either open `http://<simulator IP>:8080`, or download
-`ROVWebPanel-win-x64.zip` from the **[Releases](../../releases)** page (self-contained, no .NET needed),
-run `iniciar_painel.cmd` and type the simulator's IP. The bridge sends `TELEMETRY SUBSCRIBE`, and the
-simulator streams telemetry and sensors to that computer until the connection closes. The package is built
-by [GitHub Actions](.github/workflows/web-panel-release.yml) for every `painel-v*` tag.
+**Em outro computador**, abra `http://<IP do simulador>:8080`, ou baixe o `ROVWebPanel-win-x64.zip` da
+página **[Releases](../../releases)** (autocontido, não precisa de .NET), rode o `iniciar_painel.cmd` e
+digite o IP do simulador. A ponte manda `TELEMETRY SUBSCRIBE`, e o simulador passa a enviar telemetria e
+sensores para aquele computador até a conexão fechar. O pacote é gerado pelo
+[GitHub Actions](.github/workflows/web-panel-release.yml) a cada tag `painel-v*`.
 
 ## Multiplayer
 
-The pilot's machine is a **listen server** that owns the physics, autopilots and every external
-interface. Players who join become **observers** — supervisor, client or instructor — with a free orbit
-camera (or the ROV's own camera) and the full HUD. Movement is replicated at 30 Hz; everything else
-travels in a single `FROVNetState` struct sent only when it changes. In Demo mode (no physics) the
-observer copy dead-reckons from the last received state instead of teleporting on every packet.
+A máquina do piloto é um **listen server**, dono da física, dos autos e de todas as interfaces externas.
+Quem entra depois vira **observador** — supervisor, cliente ou instrutor —, com uma câmera livre em órbita
+(ou a própria câmera do ROV) e o HUD completo. O movimento é replicado a 30 Hz; todo o resto viaja num
+único struct `FROVNetState`, enviado só quando muda. No modo Demonstração (sem física), a cópia do
+observador faz *dead reckoning* a partir do último estado recebido, em vez de teletransportar a cada pacote.
 
-## Validation
+## Validação
 
-Results of the final test run (`-ROVSmokeTest` on the host, observer over an emulated bad link):
+Resultados da execução final dos testes (`-ROVSmokeTest` no host, observador num enlace ruim emulado):
 
-| Check | Criterion | Measured |
+| Verificação | Critério | Medido |
 |---|---|---|
-| Telemetry on/off | no packets while off, ~10 Hz after | 0 packets / 19 packets in 2 s |
-| Drift with 1 kn current | ground speed = water speed ± 0.05 m/s | error 0.003 m/s |
-| Auto heading / depth / altitude | ±2° / ±0.2 m / ±0.2 m | 0.12° / 0.005 m / 0.006 m |
-| Swell period | 10 s ± 10 % | 10.00 s and 9.94 s |
-| Swell decay with depth | ratio = e^(−kΔz) ± 20 % | 0.330 vs 0.330 |
-| Swell amplitude near the surface | theory ± 25 % | 0.723 m vs 0.719 m |
-| No drift in swell | < 0.02 m/s | 0.001 / 0.014 m/s |
-| Wave filter on auto depth | heave std < 10 % | 0.9 % |
-| Heading in a cross current | mean error < 0.5° | 0.04° |
-| Station keeping (1 kn cross current + 2 m swell) | mean offset < 0.3 m | 0.048 m |
-| Observer smoothness (200 ms, 5 % loss) | largest jump < 0.25 m | 0.017 m (sim) / 0.12 m (demo) |
-| Observer vs host | RMS error after aligning | delay 200 ms, error 6 cm |
+| Telemetria liga/desliga | nenhum pacote desligada, ~10 Hz depois | 0 pacotes / 19 pacotes em 2 s |
+| Deriva com 1 nó de corrente | velocidade no fundo = velocidade da água ± 0,05 m/s | erro de 0,003 m/s |
+| Auto rumo / profundidade / altitude | ±2° / ±0,2 m / ±0,2 m | 0,12° / 0,005 m / 0,006 m |
+| Período do swell | 10 s ± 10% | 10,00 s e 9,94 s |
+| Atenuação do swell com a profundidade | razão = e^(−kΔz) ± 20% | 0,330 contra 0,330 |
+| Amplitude do swell perto da superfície | teoria ± 25% | 0,723 m contra 0,719 m |
+| Sem deriva no swell | < 0,02 m/s | 0,001 / 0,014 m/s |
+| Filtro de ondas no auto depth | desvio-padrão do heave < 10% | 0,9% |
+| Rumo com corrente lateral | erro médio < 0,5° | 0,04° |
+| Station keeping (1 nó de corrente lateral + swell de 2 m) | desvio médio < 0,3 m | 0,048 m |
+| Suavidade no observador (200 ms, 5% de perda) | maior salto < 0,25 m | 0,017 m (simulador) / 0,12 m (demo) |
+| Observador × host | erro RMS depois de alinhar | atraso de 200 ms, erro de 6 cm |
 
-Unit tests (`ROVsim.PID`, `ROVsim.NMEA`, `ROVsim.Notch`) run headless through the Automation framework.
+Os testes unitários (`ROVsim.PID`, `ROVsim.NMEA`, `ROVsim.Notch`) rodam sem renderização pelo framework
+de Automation da Unreal.
 
-## Getting started
+## Como começar
 
-**Requirements:** Windows, Unreal Engine 5.8, Visual Studio with the C++ game workload, .NET 8 SDK (web
-panel only), Git LFS.
+**Requisitos:** Windows, Unreal Engine 5.8, Visual Studio com a carga de trabalho de jogos em C++, SDK do
+.NET 8 (só para o painel web), Git LFS.
 
 ```bat
 git clone https://github.com/victorbujnowski/ROVsim.git
 cd ROVsim
 git lfs pull
 
-:: build (editor closed)
+:: compilar (com o editor fechado)
 "<UE>/Engine/Build/BatchFiles/Build.bat" ROVsimEditor Win64 Development -Project="%CD%\ROVsim.uproject"
 
-:: play
+:: jogar
 "<UE>/Engine/Binaries/Win64/UnrealEditor.exe" ROVsim.uproject /Game/Maps/Underwater1 -game -windowed
 
-:: web console (asks for the simulator IP; Enter = this PC) -> http://localhost:8080
+:: console web (pergunta o IP do simulador; Enter = este PC) -> http://localhost:8080
 Tools\ROVWebPanel\iniciar_painel.cmd
 ```
 
 <details>
-<summary><b>Controls</b></summary>
+<summary><b>Controles</b></summary>
 
-| Keyboard | Gamepad (BlueROV2 layout) | Action |
+| Teclado | Gamepad (layout BlueROV2) | Ação |
 |---|---|---|
-| `W` `S` / `A` `D` | right stick | Surge / sway |
-| `E` `Q` / `←` `→` | left stick | Heave / yaw |
-| Mouse, wheel | D-pad, RB/LB | Camera orbit or pan-tilt, zoom |
-| `C` · `M` · `L` | Y · Menu · X | Camera · Simulator/Demo · lights |
-| `T` | View | Telemetry on/off |
-| `H` · `J` · `K` · `P` | L3 · R3 | Auto heading · depth · altitude · station keeping |
-| hold `R` | hold B | Reset |
+| `W` `S` / `A` `D` | stick direito | Surge / sway |
+| `E` `Q` / `←` `→` | stick esquerdo | Heave / yaw |
+| Mouse, roda | D-pad, RB/LB | Orbitar a câmera ou pan-tilt, zoom |
+| `C` · `M` · `L` | Y · Menu · X | Câmera · Simulador/Demo · luzes |
+| `T` | View | Telemetria liga/desliga |
+| `H` · `J` · `K` · `P` | L3 · R3 | Auto rumo · profundidade · altitude · station keeping |
+| segurar `R` | segurar B | Reset |
 
-While UDP pilot commands arrive, local piloting is blocked (camera and telemetry stay free).
+Enquanto chegam comandos de pilotagem por UDP, a pilotagem local fica bloqueada (câmera e telemetria
+continuam livres).
 </details>
 
 <details>
-<summary><b>Tests and tools</b></summary>
+<summary><b>Testes e ferramentas</b></summary>
 
 ```bat
-:: unit tests (headless, seconds)
+:: testes unitários (sem renderização, segundos)
 UnrealEditor-Cmd.exe ROVsim.uproject -ExecCmds="Automation RunTests ROVsim" -TestExit="Automation Test Queue Empty" -unattended -nullrhi
 
-:: smoke test (~8 min, prints "SMOKE CHECK <name>: PASSOU|FALHOU", saves screenshots)
+:: smoke test (~8 min, imprime "SMOKE CHECK <nome>: PASSOU|FALHOU" e salva screenshots)
 UnrealEditor.exe ROVsim.uproject /Game/Maps/Underwater1 -game -ROVSmokeTest
 
-:: multiplayer network test on one machine
-UnrealEditor.exe ROVsim.uproject "/Game/Maps/Underwater1?listen" -game -ROVSmokeTest -ROVNetTrace -ABSLOG=<dir>\NetHost.log
-UnrealEditor.exe ROVsim.uproject 127.0.0.1 -game -ROVObserverTest=90 -ROVNetTrace -PktIncomingLagMin=150 -PktIncomingLagMax=250 -PktIncomingLoss=5 -ABSLOG=<dir>\NetClient.log
-Tools\rov_net_compare.ps1 -HostLog <dir>\NetHost.log -ObserverLog <dir>\NetClient.log
+:: teste de rede do multiplayer numa máquina só
+UnrealEditor.exe ROVsim.uproject "/Game/Maps/Underwater1?listen" -game -ROVSmokeTest -ROVNetTrace -ABSLOG=<pasta>\NetHost.log
+UnrealEditor.exe ROVsim.uproject 127.0.0.1 -game -ROVObserverTest=90 -ROVNetTrace -PktIncomingLagMin=150 -PktIncomingLagMax=250 -PktIncomingLoss=5 -ABSLOG=<pasta>\NetClient.log
+Tools\rov_net_compare.ps1 -HostLog <pasta>\NetHost.log -ObserverLog <pasta>\NetClient.log
 ```
 
-PowerShell tools in `Tools/`: `rov_udp_client.ps1` (pilot commands), `rov_udp_monitor.ps1` (telemetry and
-packet loss), `rov_tcp_console.ps1` (command console), `rov_nmea_monitor.ps1` (sensor rates and checksums),
-`rov_net_compare.ps1` (host vs observer delay and error).
+Ferramentas PowerShell em `Tools/`: `rov_udp_client.ps1` (comandos de pilotagem), `rov_udp_monitor.ps1`
+(telemetria e perda de pacotes), `rov_tcp_console.ps1` (console de comandos), `rov_nmea_monitor.ps1`
+(taxas e checksums dos sensores), `rov_net_compare.ps1` (atraso e erro entre host e observador).
 </details>
 
-## Project structure
+## Estrutura do projeto
 
 ```text
 Source/ROVsim/
 ├── Public/
-│   ├── ROVTypes.h                   shared enums, telemetry/network structs, units
-│   ├── ROVPawn.h                    the vehicle
-│   ├── ROVPid.h · ROVNotch.h        PID controller · notch (wave) filter
-│   ├── ROVNmea.h                    NMEA builder and checksum
-│   ├── ROV*Component.h              UDP link · TCP commands · sensor emulator
+│   ├── ROVTypes.h                   enums, structs de telemetria/rede e unidades compartilhados
+│   ├── ROVPawn.h                    o veículo
+│   ├── ROVPid.h · ROVNotch.h        controlador PID · filtro notch (de ondas)
+│   ├── ROVNmea.h                    montagem e checksum de frases NMEA
+│   ├── ROV*Component.h              link UDP · comandos TCP · emulador de sensores
 │   └── ROVHUD.h · ROVGameMode.h · ROVPlayerController.h
 └── Private/
-    ├── ROVPawn.cpp                  construction, modes, tick, cameras, telemetry
-    ├── ROVPawnPhysics.cpp           current, swell, simulator forces, demo kinematics
-    ├── ROVPawnAutopilots.cpp        heading, depth/altitude, station keeping, wave filters
-    ├── ROVPawnInput.cpp             Enhanced Input built in C++
-    ├── ROVPawnNetwork.cpp           replication, observer smoothing, remote subscribers
-    ├── ROVSmokeTest.cpp             automated in-game test
-    └── Tests/                       unit tests (PID, NMEA, notch)
-Source/ROVsimTools/                  editor module: commandlet that builds the marine snow Niagara asset
-Tools/ROVWebPanel/                   web console: C# bridge + dashboard (HTML/JS)
-Tools/*.ps1                          network test tools
-.github/workflows/                   web panel packaging and release
+    ├── ROVPawn.cpp                  construção, modos, tick, câmeras, telemetria
+    ├── ROVPawnPhysics.cpp           corrente, swell, forças do simulador, cinemática do demo
+    ├── ROVPawnAutopilots.cpp        rumo, profundidade/altitude, station keeping, filtros de ondas
+    ├── ROVPawnInput.cpp             Enhanced Input criado em C++
+    ├── ROVPawnNetwork.cpp           replicação, suavização do observador, assinantes remotos
+    ├── ROVSmokeTest.cpp             teste automático dentro do jogo
+    └── Tests/                       testes unitários (PID, NMEA, notch)
+Source/ROVsimTools/                  módulo de editor: commandlet que cria o asset Niagara da neve marinha
+Tools/ROVWebPanel/                   console web: ponte em C# + painel (HTML/JS)
+Tools/*.ps1                          ferramentas de teste de rede
+.github/workflows/                   empacotamento e publicação do painel web
 ```
 
-## Known limitations and roadmap
+## Limitações conhecidas e próximos passos
 
-- The serial (COM) output is implemented but untested: the com0com virtual-port driver does not load on
-  Windows 11 with driver signature enforcement. A real USB-serial adapter should work as is.
-- Station keeping uses the simulator's ground truth as position reference; a USBL + DVL navigation filter
-  would be the realistic next step.
-- Multiplayer has observers only. Next: an **instructor** role that injects current, swell and failures
-  through server RPCs, and support for a physical pilot console.
+- A saída serial (COM) está implementada, mas não testada: o driver de porta virtual com0com não carrega
+  no Windows 11 com a verificação de assinatura de drivers. Um adaptador USB-serial real deve funcionar
+  como está.
+- O station keeping usa a posição exata do simulador como referência; um filtro de navegação com USBL +
+  DVL seria o próximo passo realista.
+- O multiplayer tem só observadores. Próximo: um papel de **instrutor** que injeta corrente, swell e falhas
+  por RPCs no servidor, e suporte a um console de pilotagem físico.
 
-## Credits
+## Créditos
 
-- "Doc Ricketts ROV" 3D model by **MBARI**, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- Modelo 3D "Doc Ricketts ROV" da **MBARI**, sob a licença [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
   — [Sketchfab](https://sketchfab.com/3d-models/doc-ricketts-rov-def365ad47894a06b5f0fb2876795bf9).
-  Vehicle specifications: [MBARI – ROV Doc Ricketts](https://www.mbari.org/technology/rov-doc-ricketts).
-- Environment assets (sand, rocks, industrial pipes) from Fab / Quixel Megascans, under their Fab licenses.
+  Especificações do veículo: [MBARI – ROV Doc Ricketts](https://www.mbari.org/technology/rov-doc-ricketts).
+- Assets do ambiente (areia, rochas, tubulações industriais) do Fab / Quixel Megascans, sob as respectivas licenças do Fab.
 
-<div align="center"><sub>Built by <a href="https://github.com/victorbujnowski">Victor Bujnowski</a> as a portfolio project in underwater simulation.</sub></div>
+<div align="center"><sub>Feito por <a href="https://github.com/victorbujnowski">Victor Bujnowski</a> como projeto de portfólio em simulação subaquática.</sub></div>

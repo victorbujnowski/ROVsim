@@ -4,7 +4,7 @@
 #   - a cada tag "painel-v*" (ex.: git tag painel-v1.0 && git push origin painel-v1.0), publica na
 #     página de Releases do repositório: o outro PC baixa de lá;
 #   - ou manualmente pela aba Actions ("Run workflow"): o zip fica como artefato da execução.
-name: Painel web (pacote para outro PC)
+name: "Painel web (pacote para outro PC)"
 
 on:
   push:
@@ -18,23 +18,23 @@ jobs:
   package:
     runs-on: windows-latest
     steps:
-      - name: Baixar o código (sem os assets grandes do Git LFS, que o painel não usa)
+      - name: "Baixar o código (sem os assets grandes do Git LFS, que o painel não usa)"
         uses: actions/checkout@v4
         with:
           lfs: false
 
-      - name: Instalar o .NET 8
+      - name: "Instalar o .NET 8"
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
 
-      - name: Publicar a ponte como um .exe único (inclui o .NET: o outro PC não precisa instalar nada)
+      - name: "Publicar a ponte como um .exe único (inclui o .NET: o outro PC não precisa instalar nada)"
         run: >
           dotnet publish Tools/ROVWebPanel/ROVWebPanel.csproj -c Release -r win-x64
           --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
           -o publish
 
-      - name: Montar o pacote
+      - name: "Montar o pacote"
         shell: pwsh
         run: |
           Copy-Item Tools/ROVWebPanel/iniciar_painel.cmd, Tools/ROVWebPanel/LEIA-ME.txt publish/
@@ -42,13 +42,13 @@ jobs:
           Compress-Archive -Path publish/* -DestinationPath ROVWebPanel-win-x64.zip
           Get-ChildItem publish | Format-Table Name, Length
 
-      - name: Guardar o zip nesta execução
+      - name: "Guardar o zip nesta execução"
         uses: actions/upload-artifact@v4
         with:
           name: ROVWebPanel-win-x64
           path: ROVWebPanel-win-x64.zip
 
-      - name: Publicar na página de Releases
+      - name: "Publicar na página de Releases"
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
